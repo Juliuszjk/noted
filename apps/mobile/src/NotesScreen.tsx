@@ -20,8 +20,9 @@ import {
   mdiTabPlus, mdiLock, mdiLockOutline, mdiLockOpenVariantOutline, mdiChevronDown, mdiChevronRight, mdiSwapHorizontal, mdiSwapVertical, mdiViewSplitVertical, mdiViewSplitHorizontal, mdiClose,
   mdiCheckboxMarkedCircle, mdiCheckboxBlankCircleOutline,
   mdiDotsVertical, mdiSelectAll, mdiSortVariant, mdiPencilOutline, mdiCalendarOutline, mdiSortAlphabeticalAscending, mdiBookOutline, mdiPound,
+  mdiCheckboxMarkedOutline, mdiCheckboxBlankOutline,
 } from '@mdi/js';
-import { searchSections, searchHighlights, relativeTime, notesInView } from '@noted/ui/src/note-list';
+import { searchSections, searchHighlights, relativeTime, notesInView, withoutHiddenNotebooks } from '@noted/ui/src/note-list';
 import { buildNoteRows, linkDescendants } from '@noted/ui/src/note-groups';
 import { archivedNotebooks, visibleNotebooks, notebookArchiveTargets } from '@noted/ui/src/notebook-archive';
 import type { ListRow, NoteGrouping } from '@noted/ui/src/note-groups';
@@ -403,7 +404,21 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  const viewItems = useMemo(() => notesInView(items, view, subtreeOf), [items, view, subtreeOf]);
+  // Top-level notebooks the Notes view leaves out (sort sheet > Show), kept on this phone.
+  const [hiddenTop, setHiddenTop] = useState<string[]>(() => {
+    try { const v = JSON.parse(SecureStore.getItem(HIDDEN_NOTEBOOKS_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; }
+  });
+  const toggleHiddenTop = (id: string) => setHiddenTop((list) => {
+    const next = list.includes(id) ? list.filter((h) => h !== id) : [...list, id];
+    try { SecureStore.setItem(HIDDEN_NOTEBOOKS_KEY, JSON.stringify(next)); } catch { /* not kept */ }
+    return next;
+  });
+  const topNotebooks = useMemo(() => catalog.tree.filter((n) => !n.parent), [catalog]);
+  const hiddenCount = topNotebooks.filter((n) => hiddenTop.includes(n.id)).length;
+  const viewItems = useMemo(() => {
+    const inView = notesInView(items, view, subtreeOf);
+    return view.kind === 'notes' ? withoutHiddenNotebooks(inView, catalog.tree, hiddenTop) : inView;
+  }, [items, view, subtreeOf, catalog, hiddenTop]);
   // Links tree view: notes outside the archive and the trash, drawn like `tree`.
   const treeRows = useMemo(() => buildLinkTree(items.filter((n) => !n.trashedAt && !n.archived)
     .map((n) => ({ id: n.id, title: n.title, links: metas.get(n.id)?.links ?? [] }))), [items, metas]);
@@ -561,7 +576,7 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
   const viewPath = view.kind === 'notebook' ? catalog.tree.find((n) => n.id === view.id)?.path : undefined;
   const viewTitle = view.kind === 'notebook' ? catalog.notebooks.find((n) => n.id === view.id)?.name ?? 'Notebook'
     : view.kind === 'tag' ? `#${catalog.tags.find((t) => t.id === view.id)?.name ?? 'tag'}`
-    : { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', tree: 'Links tree', published: 'Published', reminders: 'Reminders', claude: 'From Claude' }[view.kind];
+    : { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', tree: 'Links tree', published: 'Published', reminders: 'Reminders', claude: 'From Claude', map: 'Map' }[view.kind];
 
   // ---- open notes: tabs, back history, editors, split view ----
   // The editor lies over the list. Leaving it hides it at once; it stays mounted (hidden) until
@@ -947,7 +962,12 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
           <Text style={styles.title} numberOfLines={1} ellipsizeMode="head">
             <Text style={{ color: T.on_surface_variant, fontWeight: '500' }}>{viewPath.slice(0, -1).join(' › ')} › </Text>{viewPath[viewPath.length - 1]}
           </Text>
-        ) : <Text style={styles.title} numberOfLines={1}>{viewTitle}</Text>}
+        ) : (
+          <Text style={styles.title} numberOfLines={1}>
+            {viewTitle}
+            {view.kind === 'notes' && hiddenCount > 0 ? <Text style={{ color: T.on_surface_variant, fontSize: 15, fontWeight: '400' }}> · {hiddenCount} hidden</Text> : null}
+          </Text>
+        )}
         {view.kind === 'trash' && viewItems.length > 0 ? (
           <TouchableOpacity onPress={emptyTrash} style={styles.iconBtn} accessibilityLabel="Empty trash">
             <Icon path={mdiDeleteSweepOutline} size={24} color={T.error} />
@@ -1263,6 +1283,12 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
               .map(([value, label, icon]) => ({ key: `g-${value}`, label, icon, active: grouping === value, onPress: () => { setGrouping(value); setSortOpen(false); } })),
             ...([['edited', 'Sort: last edited', mdiPencilOutline], ['created', 'Sort: date created', mdiCalendarOutline], ['title', 'Sort: title (A–Z)', mdiSortAlphabeticalAscending]] as [NoteSort, string, string][])
               .map(([value, label, icon]) => ({ key: `s-${value}`, label, icon, active: sort === value, onPress: () => { setSort(value); setSortOpen(false); } })),
+            // Notes view: show / hide each top-level notebook; the sheet stays open (it closes
+            // itself before onPress, which opens it again in the same update).
+            ...(view.kind === 'notes' ? topNotebooks.map((n) => ({
+              key: `h-${n.id}`, label: `Show: ${n.name}`, icon: hiddenTop.includes(n.id) ? mdiCheckboxBlankOutline : mdiCheckboxMarkedOutline,
+              onPress: () => { toggleHiddenTop(n.id); setSortOpen(true); },
+            })) : []),
           ]}
           onClose={() => setSortOpen(false)}
         />
@@ -1294,6 +1320,7 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
 
 const SORT_KEY = 'noted_note_sort';
 const GROUPING_KEY = 'noted_note_grouping';
+const HIDDEN_NOTEBOOKS_KEY = 'noted_hidden_notebooks';
 const FOLDS_FILE = 'list-folds.json';
 const OPPOSITE: Record<SplitSide, SplitSide> = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%` as const;

@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 import {
   mdiMagnify, mdiClose, mdiLock, mdiLockOpenVariantOutline, mdiPin, mdiPinOff, mdiTabPlus, mdiStar, mdiStarOutline, mdiArchiveArrowDownOutline,
   mdiArchiveArrowUpOutline, mdiTrashCanOutline, mdiRestore, mdiDeleteForeverOutline, mdiSortVariant, mdiCheck, mdiChevronDoubleLeft,
-  mdiDeleteSweepOutline, mdiChevronDown, mdiChevronRight, mdiCreationOutline, mdiContentCopy, mdiContentDuplicate,
+  mdiDeleteSweepOutline, mdiChevronDown, mdiChevronRight, mdiCreationOutline, mdiContentCopy, mdiContentDuplicate, mdiGraphOutline,
 } from '@mdi/js';
 import { Icon } from './Icon';
 import { IconBtn, popoverStyle } from './menu-parts';
@@ -15,7 +15,7 @@ import type { ListRow, NoteGrouping, RowOptions } from './note-groups';
 
 export type NoteAction =
   | 'pin' | 'unpin' | 'favorite' | 'unfavorite' | 'archive' | 'unarchive' | 'trash' | 'restore' | 'deleteForever' | 'newTab'
-  | 'lock' | 'unlock' | 'copy' | 'duplicate';
+  | 'lock' | 'unlock' | 'copy' | 'duplicate' | 'map';
 
 interface Props {
   title: React.ReactNode;
@@ -27,6 +27,11 @@ interface Props {
   view: NoteView;
   grouping: NoteGrouping;
   onGrouping: (grouping: NoteGrouping) => void;
+  // Notes view: the sort menu's "Show" section, one row per top-level notebook (hidden ones
+  // unticked); the title says how many are hidden.
+  topNotebooks?: { id: string; name: string }[];
+  hiddenNotebooks?: string[];
+  onToggleNotebook?: (id: string) => void;
   // Note links of a note (the trees inside notebooks and tags).
   linksOf: (id: string) => string[];
   // Folded / unfolded groups and branches (note-groups.ts `toggled`).
@@ -68,7 +73,7 @@ const menuRow = (danger = false): CSSProperties => ({
 });
 
 // Note list column: title of the current view, search, sort, sections with compact ages.
-export function NoteList({ title, items, activeId, sort, onSort, view, grouping, onGrouping, linksOf, folds, onFolds, onDragNote, names, notebook, onOpen, onAction, onEmptyTrash, onHide, onMinWidth, textOf }: Props) {
+export function NoteList({ title, items, activeId, sort, onSort, view, grouping, onGrouping, topNotebooks, hiddenNotebooks = [], onToggleNotebook, linksOf, folds, onFolds, onDragNote, names, notebook, onOpen, onAction, onEmptyTrash, onHide, onMinWidth, textOf }: Props) {
   const header = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = header.current;
@@ -78,6 +83,7 @@ export function NoteList({ title, items, activeId, sort, onSort, view, grouping,
     onMinWidth?.(Math.ceil(buttons.reduce((sum, c) => sum + c.offsetWidth, 0) + 4 * buttons.length + 20 + 48));
   }, [!!onEmptyTrash && items.length > 0, !!onHide]);
   const [query, setQuery] = useState('');
+  const hiddenCount = topNotebooks?.filter((n) => hiddenNotebooks.includes(n.id)).length ?? 0;
   const [now, setNow] = useState(() => Date.now());
   const [menu, setMenu] = useState<{ item: NoteListItem; x: number; y: number } | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
@@ -184,6 +190,8 @@ export function NoteList({ title, items, activeId, sort, onSort, view, grouping,
       // A locked note's text cannot be read from the list: Copy is only offered for the others.
       ...(n.locked ? [] : [{ icon: mdiContentCopy, label: 'Copy', action: 'copy' as const }]),
       { icon: mdiContentDuplicate, label: 'Duplicate', action: 'duplicate' },
+      // The Map view with this note in the centre (a locked note has no links to show).
+      ...(n.locked ? [] : [{ icon: mdiGraphOutline, label: 'Show as map', action: 'map' as const }]),
       n.pinned ? { icon: mdiPinOff, label: 'Unpin', action: 'unpin' } : { icon: mdiPin, label: 'Pin', action: 'pin' },
       n.favorite ? { icon: mdiStar, label: 'Remove from favorites', action: 'unfavorite' } : { icon: mdiStarOutline, label: 'Add to favorites', action: 'favorite' },
       n.archived ? { icon: mdiArchiveArrowUpOutline, label: 'Unarchive', action: 'unarchive' } : { icon: mdiArchiveArrowDownOutline, label: 'Archive', action: 'archive' },
@@ -195,14 +203,17 @@ export function NoteList({ title, items, activeId, sort, onSort, view, grouping,
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
       <div ref={header} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '8px 8px 0 12px' }}>
-        <span data-title="" style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span>
+        <span data-title="" style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {title}
+          {hiddenCount > 0 && <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-muted)' }}> · {hiddenCount} hidden</span>}
+        </span>
         {onEmptyTrash && items.length > 0 && (
           <IconBtn icon={mdiDeleteSweepOutline} title="Empty trash (delete every note in it forever)" onClick={onEmptyTrash} style={{ color: 'var(--error)' }} />
         )}
         <div style={{ position: 'relative' }} onMouseDown={(e) => e.stopPropagation()}>
           <IconBtn icon={mdiSortVariant} title="Sort" active={sortOpen} onClick={() => setSortOpen((o) => !o)} />
           {sortOpen && (
-            <div style={{ ...popoverStyle, left: 'auto', right: 0, top: 'calc(100% + 4px)', zIndex: 100, minWidth: 170, padding: 4 }}>
+            <div style={{ ...popoverStyle, left: 'auto', right: 0, top: 'calc(100% + 4px)', zIndex: 100, minWidth: 170, maxHeight: '70vh', overflowY: 'auto', padding: 4 }}>
               <div style={{ padding: '4px 10px 2px', fontSize: 11, fontWeight: 700, color: 'var(--text-muted)' }}>GROUP BY</div>
               {GROUPINGS.map(([value, label]) => (
                 <button key={value} type="button" style={menuRow()} onClick={() => { onGrouping(value); setSortOpen(false); }}>
@@ -217,6 +228,17 @@ export function NoteList({ title, items, activeId, sort, onSort, view, grouping,
                   {label}
                 </button>
               ))}
+              {topNotebooks && topNotebooks.length > 0 && onToggleNotebook && (
+                <>
+                  <div style={{ padding: '8px 10px 2px', fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', borderTop: '1px solid var(--border)', marginTop: 4 }}>SHOW</div>
+                  {topNotebooks.map((n) => (
+                    <button key={n.id} type="button" style={menuRow()} onClick={() => onToggleNotebook(n.id)}>
+                      <span style={{ width: 16, display: 'flex', color: 'var(--primary)' }}>{!hiddenNotebooks.includes(n.id) && <Icon path={mdiCheck} size={16} />}</span>
+                      {n.name}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -335,7 +357,9 @@ export function NoteList({ title, items, activeId, sort, onSort, view, grouping,
       {menu && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ ...popoverStyle, position: 'fixed', top: Math.min(menu.y, window.innerHeight - 230), left: menu.x, zIndex: 10000, minWidth: 200, padding: 4 }}
+          // Kept inside the window by its real height (the action list grows with features).
+          ref={(el) => { if (el) el.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8))}px`; }}
+          style={{ ...popoverStyle, position: 'fixed', top: menu.y, left: menu.x, zIndex: 10000, minWidth: 200, padding: 4 }}
         >
           {actionsFor(menu.item, selected.includes(menu.item.id) ? selected.length : 1).map((item) => (
             <button

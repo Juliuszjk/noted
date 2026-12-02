@@ -20,6 +20,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: 'gotoNote', label: 'Go to note', group: 'App', defaults: ['Ctrl+P'] },
   { id: 'settings', label: 'Settings', group: 'App', defaults: ['Ctrl+,'] },
   { id: 'focusMode', label: 'Focus mode (hide the side columns)', group: 'App', defaults: [] },
+  { id: 'map', label: 'Open the map (again: back to the previous view)', group: 'App', defaults: ['Ctrl+M'] },
   { id: 'noteProperties', label: 'Show / hide note properties', group: 'App', defaults: [] },
   { id: 'syncNow', label: 'Sync now', group: 'App', defaults: [] },
   { id: 'zoomIn', label: 'Zoom the note in', group: 'App', defaults: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+NumpadAdd'] },

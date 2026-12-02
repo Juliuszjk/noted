@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterNotes, searchSections, searchHighlights, groupNotes, notesInView, relativeTime, sortNotes } from './note-list';
+import { filterNotes, searchSections, searchHighlights, groupNotes, notesInView, relativeTime, sortNotes, withoutHiddenNotebooks } from './note-list';
 
 const DAY = 86_400_000;
 const now = 1_000 * DAY;
@@ -101,4 +101,23 @@ it('a space after a word means the word ends there; matches are highlighted', ()
   expect(filterNotes(list, 'Al ').map((n) => n.id)).toEqual(['2', '3']);
   expect(filterNotes(list, ' egz').map((n) => n.id)).toEqual(['2']);
   expect(searchHighlights('Ąl notes', 'al')).toEqual([{ text: 'Ąl', hit: true }, { text: ' notes', hit: false }]);
+});
+
+it('hides notes whose every notebook lies in a hidden top-level notebook', () => {
+  const nodes = [
+    { id: 'linux', parent: null }, { id: 'todo', parent: 'linux' }, { id: 'deep', parent: 'todo' },
+    { id: 'studia', parent: null }, { id: 'sem', parent: 'studia' },
+  ];
+  const mk = (id: string, notebooks?: string[]) => ({ id, title: id, excerpt: '', updatedAt: 1, pinned: false, notebooks });
+  const list = [
+    mk('top', ['linux']), mk('sub', ['todo']), mk('deeper', ['deep']), mk('both', ['todo', 'sem']),
+    mk('studia', ['sem']), mk('none'), mk('empty', []), mk('gone', ['deleted']),
+  ];
+  const ids = (hidden: string[]) => withoutHiddenNotebooks(list, nodes, hidden).map((n) => n.id);
+  expect(ids(['linux'])).toEqual(['both', 'studia', 'none', 'empty', 'gone']);
+  expect(ids(['linux', 'studia'])).toEqual(['none', 'empty', 'gone']);
+  // Nothing hidden, a notebook that no longer exists, or one that is not top-level: all show.
+  expect(ids([])).toHaveLength(list.length);
+  expect(ids(['deleted'])).toHaveLength(list.length);
+  expect(ids(['todo'])).toHaveLength(list.length);
 });

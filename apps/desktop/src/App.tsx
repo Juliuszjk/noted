@@ -41,9 +41,10 @@ import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { mdiDotsVertical, mdiBookOutline, mdiDockLeft, mdiFormatListText, mdiCreationOutline } from '@mdi/js';
 import {
   SettingsDialog, LockScreen, VaultDialog, LockedNote, NotePicker, NoteEditor, UnlockScreen, NoteList, TabBar, StatusBar, NavPanel, NoteProperties, CatalogPicker, HistoryPreview,
-  IconBtn, Icon, tabDropIndex, placeTab, confirmDialog, messageDialog, showDialog, linkDescendants, archivedNotebooks, visibleNotebooks, notebookArchiveTargets, matchesShortcut, setShortcutOverrides, getShortcutOverrides, notesInView, Resizer, RESIZE_SNAP, LinkTree, RemindersList, reminderEntries, dueReminderCount, reminderNotices, parseNoticeId, MISSED_WITHIN_MS, NAV_MIN_WIDTH, NAV_RAIL_WIDTH, PdfPreview,
+  IconBtn, Icon, tabDropIndex, placeTab, confirmDialog, messageDialog, showDialog, linkDescendants, archivedNotebooks, visibleNotebooks, notebookArchiveTargets, matchesShortcut, setShortcutOverrides, getShortcutOverrides, notesInView, withoutHiddenNotebooks, Resizer, RESIZE_SNAP, LinkTree, RemindersList, reminderEntries, dueReminderCount, reminderNotices, parseNoticeId, MISSED_WITHIN_MS, NAV_MIN_WIDTH, NAV_RAIL_WIDTH, PdfPreview,
+  NoteMap, summarizeBody, inMapScope,
 } from '@noted/ui';
-import type { NoteSummary, NoteListItem, TextStats, NoteAction, NoteView, PropertyFlags, HistoryEntry, ImportedNote, AttachmentEntry, ReminderEntry } from '@noted/ui';
+import type { NoteSummary, NoteListItem, TextStats, NoteAction, NoteView, PropertyFlags, HistoryEntry, ImportedNote, AttachmentEntry, ReminderEntry, BodySummary, MapView, MapVaultInput } from '@noted/ui';
 import { notePlaces, parseImport, IMPORT_SOURCES, expandZips, noteFilesFor } from '@noted/ui';
 import type { BlobHandlers } from '@noted/editor';
 import type { Editor, JSONContent } from '@tiptap/core';
@@ -104,7 +105,7 @@ const rememberShownNotice = (id: string) => {
 };
 const PROBE_TIMEOUT_MS = 3000;
 
-const VIEW_TITLES = { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', tree: 'Links tree', published: 'Published', reminders: 'Reminders', claude: 'From Claude' } as const;
+const VIEW_TITLES = { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', tree: 'Links tree', published: 'Published', reminders: 'Reminders', claude: 'From Claude', map: 'Map' } as const;
 
 // `restoreText`: a backup to restore at start (the vault was just set up from it).
 function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array; onLogout: (reason?: string) => void; restoreText?: string }) {
@@ -486,9 +487,12 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
   useEffect(() => {
     if (findRequest && activeNote?.id !== findRequest.id) setFindRequest(null);
   }, [activeNote?.id]);
-  const openNote = (id: string, options: { newTab?: boolean; fromHistory?: boolean } = {}) => {
+  // `keepMap`: a reload of the open note (startup, restore), not the user opening one; anything
+  // else leaves the map, or the note would open hidden under it.
+  const openNote = (id: string, options: { newTab?: boolean; fromHistory?: boolean; keepMap?: boolean } = {}) => {
     const note = notesRef.current.find((n) => n.id === id);
     if (!note || isSystemNote(id) || !selectNote(note)) return false;
+    if (!options.keepMap) setPrefs((p) => (p.view.kind === 'map' ? { ...p, view: mapBackRef.current } : p));
     const current = activeRef.current?.id;
     const prev = tabsRef.current;
     let next = prev;
@@ -657,7 +661,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
         tabsRef.current = restored;
         setTabs(restored);
         const first = saved.activeTab && restored.includes(saved.activeTab) ? saved.activeTab : restored[0];
-        if (first) openNote(first);
+        if (first) openNote(first, { keepMap: true });
         syncWithServer(sqlite);
         intervalRef.current = setInterval(() => syncWithServer(sqlite), SYNC_INTERVAL_MS);
       } catch (err) {
@@ -986,6 +990,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
     const each = (change: (doc: Y.Doc) => void) => ids.forEach((id) => updateNoteDoc(id, change));
     switch (action) {
       case 'newTab': return ids.forEach((id) => openNote(id, { newTab: true }));
+      case 'map': return showMap(ids[0]);
       case 'pin': case 'unpin': return each((doc) => setNoteFlag(doc, 'pinned', action === 'pin'));
       case 'favorite': case 'unfavorite': return each((doc) => setNoteFlag(doc, 'favorite', action === 'favorite'));
       case 'archive': case 'unarchive': return archiveWithTree(ids, action === 'archive');
@@ -1218,7 +1223,11 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
     created: meta.created, favorite: meta.favorite, archived: meta.archived, trashedAt: meta.trashedAt, notebooks: meta.notebooks, tags: meta.tags,
     locked: meta.locked, published: meta.published, createdBy: meta.createdBy ?? null,
   })), [metas]);
-  const viewItems = useMemo(() => notesInView(listItems, prefs.view, subtreeOf), [listItems, prefs.view, subtreeOf]);
+  const viewItems = useMemo(() => {
+    const inView = notesInView(listItems, prefs.view, subtreeOf);
+    return prefs.view.kind === 'notes' ? withoutHiddenNotebooks(inView, notebookTree, prefs.hiddenNotebooks) : inView;
+  }, [listItems, prefs.view, subtreeOf, notebookTree, prefs.hiddenNotebooks]);
+  const topNotebooks = useMemo(() => notebookTree.filter((n) => !n.parent).map((n) => ({ id: n.id, name: n.name })), [notebookTree]);
   // Note links of each note: the trees inside notebooks and tags in the note list.
   const linksById = useMemo(() => new Map(metas.map(({ note, meta }) => [note.id, meta.links])), [metas]);
   const linksOf = useCallback((id: string) => linksById.get(id) ?? [], [linksById]);
@@ -1227,6 +1236,68 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
     () => metas.filter((m) => !m.meta.trashedAt && !m.meta.archived).map(({ note, meta }) => ({ id: note.id, title: displayTitle(meta), links: meta.links })),
     [metas],
   );
+  // ---- Map view (NoteMap): read-only, from the stored records ----
+  // Task counts, headings and links of a note body, made when the map needs the note and kept
+  // until the note changes. Only the notes on the map are decoded; locked notes never are.
+  const mapSummaryCache = useRef(new Map<string, { state: string; summary: BodySummary }>());
+  const mapSummaryOf = useCallback((id: string): BodySummary | null => {
+    const note = notesRef.current.find((n) => n.id === id);
+    if (!note?.yjs_state || decodeNoteMeta(note.content).locked) return null;
+    const hit = mapSummaryCache.current.get(id);
+    if (hit && hit.state === note.yjs_state) return hit.summary;
+    let summary: BodySummary | null = null;
+    try { summary = summarizeBody(noteBodyJson(docFromSealed(masterKey, note.yjs_state))); } catch { /* unreadable note */ }
+    if (summary) mapSummaryCache.current.set(id, { state: note.yjs_state, summary });
+    return summary;
+  }, [masterKey]);
+  // The view the map was opened from: opening a note from it goes back there.
+  const mapBackRef = useRef<NoteView>({ kind: 'notes' });
+  // Notebooks and notes (outside the trash) as the map wants them. Rebuilt whenever a note changes
+  // (saved edit, sync, new / deleted / archived note), so the map follows `metas`; mapSummaryOf
+  // decodes only the notes the map needs, and only when their stored state changed.
+  const mapInput = useMemo<MapVaultInput | null>(() => (prefs.view.kind !== 'map' ? null : {
+    notebooks: notebookTree.map((n) => ({ id: n.id, name: n.name, parent: n.parent })),
+    notes: metas.filter((m) => !m.meta.trashedAt).map(({ note, meta }) => ({
+      id: note.id, title: displayTitle(meta), notebooks: meta.notebooks, links: meta.links, updatedAt: note.updated_at,
+      hidden: meta.archived || meta.locked, archived: meta.archived,
+    })),
+    summaryOf: mapSummaryOf,
+    now: Date.now(),
+  }), [prefs.view.kind, metas, notebookTree, mapSummaryOf]);
+  // A scope that no longer exists (deleted notebook) means every note.
+  const mapScope = prefs.mapScope && notebookTree.some((n) => n.id === prefs.mapScope) ? prefs.mapScope : null;
+  // A focus that no longer exists (note deleted, trashed or locked, notebook deleted) shows the overview.
+  const mapView = useMemo<MapView>(() => {
+    const f = prefs.mapFocus;
+    if (f?.kind === 'note' && metas.some((m) => m.note.id === f.id && !m.meta.trashedAt && !m.meta.locked)) return f;
+    if (f?.kind === 'notebook' && notebookTree.some((n) => n.id === f.id)) return f;
+    return { kind: 'overview' };
+  }, [prefs.mapFocus, metas, notebookTree]);
+  // The nav row opens the map where it was left; "Show as map" focuses that note and keeps the
+  // scope unless the note is outside it (then every note). Focus mode stays as it is (in the map
+  // it hides the map's own panel too).
+  const showMap = (focus?: string) => {
+    // The editor under the map must not keep the keyboard (typing would go into a hidden note).
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setMapView(focus);
+  };
+  const setMapView = (focus?: string) => setPrefs((p) => {
+    if (p.view.kind !== 'map') mapBackRef.current = p.view;
+    if (!focus) return { ...p, view: { kind: 'map' } };
+    const meta = metas.find((m) => m.note.id === focus)?.meta;
+    const outside = !!meta && !!p.mapScope && !inMapScope(meta.notebooks, subtreeOf(p.mapScope));
+    return { ...p, view: { kind: 'map' }, mapFocus: { kind: 'note', id: focus }, mapScope: outside ? null : p.mapScope };
+  });
+  const closeMap = () => setPref('view', mapBackRef.current);
+  // A new scope keeps a focused note inside it; anything else gives way to the scope's overview.
+  const setMapScope = (scope: string | null) => setPrefs((p) => {
+    const f = p.mapFocus;
+    const meta = f?.kind === 'note' ? metas.find((m) => m.note.id === f.id)?.meta : undefined;
+    const keep = !!meta && inMapScope(meta.notebooks, scope ? subtreeOf(scope) : null);
+    return { ...p, mapScope: scope, mapFocus: keep ? f : null };
+  });
+  // Scope choices: every notebook in tree order, by its full path.
+  const notebookOptions = useMemo(() => notebookTree.map((n) => ({ id: n.id, name: notebookPaths.get(n.id) ?? n.name })), [notebookTree, notebookPaths]);
   // Note picker ("/goto", Ctrl+P, "/linkto"): notes outside the trash, last edited first.
   const recentChoices = useMemo(
     () => metas.filter((m) => !m.meta.trashedAt).sort((a, b) => b.note.updated_at - a.note.updated_at)
@@ -1644,6 +1715,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
       gotoNote: () => setNotePicker({ mode: 'goto', at: null }),
       settings: () => setSettingsOpen(true),
       focusMode: () => setPref('focusMode', !prefs.focusMode),
+      map: () => { if (prefs.view.kind === 'map') closeMap(); else showMap(); },
       noteProperties: () => setPref('propsOpen', !prefs.propsOpen),
       syncNow: () => { if (dbRef.current) syncWithServer(dbRef.current); },
       zoomIn: () => setZoom(prefs.zoom + 0.1),
@@ -1717,7 +1789,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
               <NavPanel
                 onSettings={() => setSettingsOpen(true)}
                 view={prefs.view}
-                onView={(view) => { setPref('view', view); setPref('listHidden', false); }}
+                onView={(view) => { if (view.kind === 'map') { showMap(); return; } setPref('view', view); setPref('listHidden', false); }}
                 counts={counts}
                 notebooks={navNotebooks}
                 tags={navTags}
@@ -1759,7 +1831,8 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
             />
           </>
         )}
-        {!prefs.focusMode && !prefs.listHidden && (
+        {/* The Map view covers the note area and takes the list's place. */}
+        {!prefs.focusMode && !prefs.listHidden && prefs.view.kind !== 'map' && (
           <>
             <aside style={{ width: Math.max(prefs.listWidth, listMin), flex: '0 0 auto', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-surface-low)', borderRight: '1px solid var(--border)' }}>
               {prefs.view.kind === 'reminders' ? (
@@ -1787,6 +1860,9 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
                 view={prefs.view}
                 grouping={prefs.grouping}
                 onGrouping={(grouping) => setPref('grouping', grouping)}
+                topNotebooks={prefs.view.kind === 'notes' ? topNotebooks : undefined}
+                hiddenNotebooks={prefs.hiddenNotebooks}
+                onToggleNotebook={(id) => setPref('hiddenNotebooks', prefs.hiddenNotebooks.includes(id) ? prefs.hiddenNotebooks.filter((h) => h !== id) : [...prefs.hiddenNotebooks, id])}
                 linksOf={linksOf}
                 folds={prefs.listFolds}
                 onFolds={(folds) => setPref('listFolds', folds)}
@@ -1813,7 +1889,27 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
             />
           </>
         )}
-        <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+          {/* Over the tab bar and the note (they stay mounted, so the open note is untouched);
+              above the editor's sticky toolbar (zIndex 40). */}
+          {prefs.view.kind === 'map' && (
+            <div style={{ position: 'absolute', inset: 0, zIndex: 45 }}>
+              {mapInput && <NoteMap
+                input={mapInput}
+                view={mapView}
+                onView={(view) => setPref('mapFocus', view.kind === 'overview' ? null : view)}
+                // Like Open, but in a new tab: the map gives way to the note.
+                onOpen={(id, newTab) => openNote(id, { newTab })}
+                onOpenNotebook={(id) => setPrefs((p) => ({ ...p, view: { kind: 'notebook', id }, listHidden: false }))}
+                scope={mapScope}
+                scopes={notebookOptions}
+                onScope={setMapScope}
+                allLinks={prefs.mapAllLinks}
+                onAllLinks={(on) => setPref('mapAllLinks', on)}
+                panel={!prefs.focusMode}
+              />}
+            </div>
+          )}
           <TabBar
             tabs={tabs.map((id) => ({ id, title: titleOf(id), place: places[id] }))}
             activeId={activeNote?.id ?? null}
@@ -2135,7 +2231,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
               const result = await restoreBackup(masterKey, text, noteStore(db), createDesktopBlobStore(db), mode);
               await loadNotes(db);
               // The open note may have changed: open it again from what is stored now.
-              if (activeRef.current) openNote(activeRef.current.id);
+              if (activeRef.current) openNote(activeRef.current.id, { keepMap: true });
               syncWithServer(db);
               return result;
             },
@@ -2186,7 +2282,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
               if (!db) throw new Error('Not ready yet');
               await restoreBackupNote(masterKey, openBackup(masterKey, text), id, noteStore(db), createDesktopBlobStore(db), mode);
               await loadNotes(db);
-              if (activeRef.current?.id === id) openNote(id);
+              if (activeRef.current?.id === id) openNote(id, { keepMap: true });
               syncWithServer(db);
             },
             listBackups,

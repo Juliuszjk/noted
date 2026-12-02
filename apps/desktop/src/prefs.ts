@@ -12,6 +12,8 @@ export interface Prefs {
   listFolds: string[];
   // Notebooks unfolded in the navigation tree (their sub-notebooks shown).
   navOpen: string[];
+  // Top-level notebooks whose notes the Notes view leaves out (sort menu > Show).
+  hiddenNotebooks: string[];
   // Note properties panel open.
   propsOpen: boolean;
   // Columns: navigation and note list, each can be hidden and resized.
@@ -35,6 +37,12 @@ export interface Prefs {
   drawingMenu: 'floating' | 'toolbar';
   tabs: string[];
   activeTab: string | null;
+  // What the Map view (NoteMap) focuses on; null = the overview of every cluster.
+  mapFocus: { kind: 'note' | 'notebook'; id: string } | null;
+  // The Map view's scope: a notebook (with its sub-notebooks) or null for every note.
+  mapScope: string | null;
+  // The Map view draws every link between its notes, not only the hovered note's.
+  mapAllLinks: boolean;
 }
 
 const KEY = 'noted_ui_prefs';
@@ -44,7 +52,7 @@ export const PROPS_MAX_WIDTH = 560;
 export const PDF_MIN_WIDTH = 280;
 export const PDF_MAX_WIDTH = 1400;
 
-const DEFAULTS: Prefs = { view: { kind: 'notes' }, sort: 'edited', grouping: 'notebook', listFolds: [], navOpen: [], propsOpen: false, navHidden: false, navCompact: false, listHidden: false, navWidth: 236, listWidth: 290, propsWidth: 300, pdfWidth: 560, fullWidth: false, focusMode: false, zoom: 1, toolbar: 'top', tableMenu: 'floating', drawingMenu: 'floating', tabs: [], activeTab: null };
+const DEFAULTS: Prefs = { view: { kind: 'notes' }, sort: 'edited', grouping: 'notebook', listFolds: [], navOpen: [], hiddenNotebooks: [], propsOpen: false, navHidden: false, navCompact: false, listHidden: false, navWidth: 236, listWidth: 290, propsWidth: 300, pdfWidth: 560, fullWidth: false, focusMode: false, zoom: 1, toolbar: 'top', tableMenu: 'floating', drawingMenu: 'floating', tabs: [], activeTab: null, mapFocus: null, mapScope: null, mapAllLinks: false };
 
 export const loadPrefs = (): Prefs => {
   try {
@@ -58,6 +66,7 @@ export const loadPrefs = (): Prefs => {
         : data.sort === 'tag' ? 'tag' : 'notebook',
       listFolds: Array.isArray(data.listFolds) ? data.listFolds.filter((k: unknown) => typeof k === 'string').slice(-500) : [],
       navOpen: Array.isArray(data.navOpen) ? data.navOpen.filter((k: unknown) => typeof k === 'string').slice(-500) : [],
+      hiddenNotebooks: Array.isArray(data.hiddenNotebooks) ? data.hiddenNotebooks.filter((k: unknown) => typeof k === 'string').slice(-500) : [],
       propsOpen: data.propsOpen === true,
       navHidden: data.navHidden === true,
       navCompact: data.navCompact === true,
@@ -74,6 +83,10 @@ export const loadPrefs = (): Prefs => {
       drawingMenu: data.drawingMenu === 'toolbar' ? 'toolbar' : 'floating',
       tabs: Array.isArray(data.tabs) ? data.tabs.filter((t: unknown) => typeof t === 'string') : [],
       activeTab: typeof data.activeTab === 'string' ? data.activeTab : null,
+      mapFocus: (data.mapFocus?.kind === 'note' || data.mapFocus?.kind === 'notebook') && typeof data.mapFocus.id === 'string'
+        ? { kind: data.mapFocus.kind, id: data.mapFocus.id } : null,
+      mapScope: typeof data.mapScope === 'string' ? data.mapScope : null,
+      mapAllLinks: data.mapAllLinks === true,
     };
   } catch {
     return { ...DEFAULTS };

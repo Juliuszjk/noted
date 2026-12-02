@@ -33,4 +33,7 @@ export * from './note-place';
 export * from './reminder-list';
 export * from './reminder-notify';
 export * from './RemindersList';
+export * from './note-map';
+export * from './map-tree';
+export * from './NoteMap';
 export * from './PdfPreview';

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  mdiHomeOutline, mdiBookOutline, mdiPound, mdiNoteTextOutline, mdiStarOutline, mdiBellOutline, mdiTrashCanOutline, mdiWeb,
+  mdiHomeOutline, mdiBookOutline, mdiPound, mdiNoteTextOutline, mdiStarOutline, mdiBellOutline, mdiGraphOutline, mdiTrashCanOutline, mdiWeb,
   mdiArchiveOutline, mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight, mdiFileTreeOutline, mdiCogOutline, mdiCreationOutline, mdiChevronDown, mdiChevronRight, mdiBookPlusOutline,
   mdiFolderMoveOutline, mdiArrowUp, mdiCheck, mdiArchiveArrowDownOutline, mdiArchiveArrowUpOutline,
 } from '@mdi/js';
@@ -179,13 +179,15 @@ export function NavPanel({ view, onView, counts, notebooks, tags, onCreate, onRe
   const isView = (v: NoteView) => v.kind === view.kind && ('id' in v ? 'id' in view && view.id === v.id : true);
   const count = (n: number) => <span style={{ fontSize: 11, opacity: 0.7 }}>{n}</span>;
 
-  const home: { view: NoteView; icon: string; label: string; n: number }[] = [
+  const home: { view: NoteView; icon: string; label: string; n?: number }[] = [
     { view: { kind: 'notes' }, icon: mdiNoteTextOutline, label: 'Notes', n: counts.notes },
     { view: { kind: 'favorites' }, icon: mdiStarOutline, label: 'Favorites', n: counts.favorites },
     // Notes made through the MCP (only shown once there is one).
     ...(counts.claude ? [{ view: { kind: 'claude' } as NoteView, icon: mdiCreationOutline, label: 'From Claude', n: counts.claude }] : []),
     // Count: reminders due now or today.
     { view: { kind: 'reminders' }, icon: mdiBellOutline, label: 'Reminders', n: counts.reminders ?? 0 },
+    // The last centre note as a map (no count).
+    { view: { kind: 'map' }, icon: mdiGraphOutline, label: 'Map' },
     { view: { kind: 'trash' }, icon: mdiTrashCanOutline, label: 'Trash', n: counts.trash },
     { view: { kind: 'archive' }, icon: mdiArchiveOutline, label: 'Archive', n: counts.archive },
     // Notes published to the web (only shown once there is one).
@@ -316,7 +318,7 @@ export function NavPanel({ view, onView, counts, notebooks, tags, onCreate, onRe
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', padding: '8px 0', gap: 4 }}>
         {home.map((item) => (
-          <IconBtn key={item.label} icon={item.icon} size={20} title={`${item.label} (${item.n})`} active={isView(item.view)} onClick={() => onView(item.view)} />
+          <IconBtn key={item.label} icon={item.icon} size={20} title={item.n === undefined ? item.label : `${item.label} (${item.n})`} active={isView(item.view)} onClick={() => onView(item.view)} />
         ))}
         <div style={{ width: 24, height: 1, backgroundColor: 'var(--border)', margin: '4px 0' }} />
         <IconBtn icon={mdiBookOutline} size={20} title="Notebooks" active={view.kind === 'notebook'} onClick={() => { setTab('notebooks'); onExpand?.('notebooks'); }} />
@@ -346,7 +348,7 @@ export function NavPanel({ view, onView, counts, notebooks, tags, onCreate, onRe
           <button key={item.label} type="button" style={rowStyle(isView(item.view))} onClick={() => onView(item.view)}>
             <Icon path={item.icon} size={18} />
             <span style={{ flex: 1 }}>{item.label}</span>
-            {count(item.n)}
+            {item.n !== undefined && count(item.n)}
           </button>
         ))}
         {tab === 'notebooks' && catalog('notebooks', notebooks)}

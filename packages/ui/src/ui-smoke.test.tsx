@@ -210,3 +210,191 @@ it('opens a note link on the press ProseMirror takes as a click, once', async ()
   expect(view.someProp('handleClickOn', (f) => f(view, at, link, at, new MouseEvent('mouseup', { button: 2 }), true))).toBeFalsy();
   act(() => root.unmount());
 });
+
+it('renders the Map view: overview, status, attention list, links on hover, select / open / focus', async () => {
+  const { NoteMap, summarizeBody } = await import('../index');
+  const now = Date.now();
+  const t = (text: string) => ({ type: 'text', text });
+  const bodies: Record<string, object> = {
+    a: { type: 'doc', content: [
+      { type: 'heading', attrs: { level: 2 }, content: [t('Sprawdzenie')] },
+      { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [t('check ❌')] }] }] },
+    ] },
+  };
+  const input = {
+    notebooks: [{ id: 'nb', name: 'Work', parent: null }, { id: 'old', name: 'Old', parent: 'nb' }],
+    notes: [
+      { id: 'hub', title: 'Hub', notebooks: ['nb'], links: ['a', 'b'], updatedAt: now },
+      { id: 'a', title: 'Thread A', notebooks: ['nb'], links: ['b'], updatedAt: now },
+      { id: 'b', title: 'Thread B', notebooks: ['nb'], links: [], updatedAt: now - 40 * 864e5 },
+      { id: 'c', title: 'Loose C', notebooks: ['nb'], links: [], updatedAt: now },
+      { id: 'x', title: 'Archived X', notebooks: ['old'], links: [], updatedAt: now, hidden: true, archived: true },
+    ],
+    summaryOf: (id: string) => (bodies[id] ? summarizeBody(bodies[id]) : null),
+    now,
+  };
+  const el = document.createElement('div');
+  el.style.width = '1200px';
+  el.style.height = '800px';
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  const opened: [string, boolean][] = [];
+  const views: unknown[] = [];
+  const shown: string[] = [];
+  const linksAsked: boolean[] = [];
+  let allLinks = false;
+  const render = (view: unknown) => root.render(h(NoteMap, {
+    input, view, onView: (v: unknown) => views.push(v), onOpen: (id: string, newTab: boolean) => opened.push([id, newTab]), onOpenNotebook: (id: string) => shown.push(id),
+    allLinks, onAllLinks: (on: boolean) => linksAsked.push(on),
+  }));
+  const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+  await act(async () => { render({ kind: 'overview' }); });
+  const text = el.textContent ?? '';
+  expect(text).toContain('Map · All notes');
+  expect(text).toContain('Needs attention');
+  // The notebook chip, its notes as a link tree, the archived sub-notebook as a chip.
+  expect(el.querySelector('[data-k="b:nb"]')?.textContent).toContain('Work');
+  expect(el.querySelector('[data-k="a:old"]')?.textContent).toContain('1 archived');
+  expect(el.querySelector('[data-k="n:a"]')).not.toBeNull();
+  expect(el.querySelector('[data-k="n:x"]')).toBeNull();
+  expect(el.querySelector('[title^="1 to verify"]')).not.toBeNull();
+  expect(el.querySelector('[title^="1 ❌"]')).not.toBeNull();
+  expect(text).toContain('40 d');
+  // Hovering a note draws its links the tree does not show (Hub -> Thread B, under Thread A in
+  // the tree) as a line with an arrow, once the pointer has rested on it (map-hover.ts).
+  const before = el.querySelectorAll('svg path').length;
+  const hubRow = [...el.querySelectorAll('[role="button"]')].find((r) => r.textContent?.includes('Hub'))!;
+  await act(async () => { hubRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+  expect(el.querySelectorAll('svg path').length).toBe(before);
+  await wait(130);
+  expect(el.querySelectorAll('svg path').length).toBe(before + 2);
+  await act(async () => { hubRow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })); });
+  await wait(250);
+  expect(el.querySelectorAll('svg path').length).toBe(before);
+  // "Show all links" (L) draws that link without a hover too.
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' })); });
+  expect(linksAsked).toEqual([true]);
+  allLinks = true;
+  await act(async () => { render({ kind: 'overview' }); });
+  expect(el.querySelectorAll('svg path').length).toBe(before + 2);
+  allLinks = false;
+  await act(async () => { render({ kind: 'overview' }); });
+  const row = [...el.querySelectorAll('[role="button"]')].find((r) => r.textContent?.includes('Thread A'))!;
+  // A click selects (the panel shows the note with Open); Open / Enter open it, Ctrl+click opens a new tab.
+  await act(async () => { (row as HTMLElement).click(); });
+  expect(opened).toEqual([]);
+  const open = [...el.querySelectorAll('button')].find((b) => b.textContent === 'Open')!;
+  await act(async () => { open.click(); });
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); });
+  await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); });
+  expect(opened).toEqual([['a', false], ['a', false], ['a', true]]);
+  // Double-click focuses on the note's own map; Esc clears the selection first.
+  await act(async () => { row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(views).toEqual([{ kind: 'note', id: 'a' }]);
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  expect(el.textContent).not.toContain('Open');
+  // The focus view: the note as the card, header, Esc back to the overview, back in the history.
+  await act(async () => { render({ kind: 'note', id: 'a' }); });
+  expect(el.textContent).toContain('Map · Thread A');
+  expect(el.querySelector('[data-k="n:a"]')?.textContent).toContain('linked note');
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  expect(views.at(-1)).toEqual({ kind: 'overview' });
+  await act(async () => { (el.querySelector('button[title="Back"]') as HTMLButtonElement).click(); });
+  expect(views.at(-1)).toEqual({ kind: 'overview' });
+  await act(async () => root.unmount());
+  el.remove();
+});
+
+it('Map view: zooming scales the drawing in screen space and never changes the layout', async () => {
+  const { NoteMap } = await import('../index');
+  const now = Date.now();
+  const input = {
+    notebooks: [{ id: 'nb', name: 'Work', parent: null }],
+    notes: [
+      { id: 'hub', title: 'Hub with a long title', notebooks: ['nb'], links: ['a', 'b'], updatedAt: now },
+      { id: 'a', title: 'Thread A', notebooks: ['nb'], links: ['c'], updatedAt: now },
+      { id: 'b', title: 'Thread B', notebooks: ['nb'], links: [], updatedAt: now },
+      { id: 'c', title: 'Deeper C', notebooks: ['nb'], links: [], updatedAt: now },
+    ],
+    summaryOf: () => null,
+    now,
+  };
+  // happy-dom lays nothing out: widths follow the text, its font size and every `zoom` above it,
+  // like a browser. Measuring the zoomed nodes would then change the layout on every zoom step.
+  const proto = HTMLElement.prototype;
+  const saved = Object.getOwnPropertyDescriptor(proto, 'offsetWidth');
+  Object.defineProperty(proto, 'offsetWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      let zoom = 1;
+      let font = 0;
+      for (let e: HTMLElement | null = this; e; e = e.parentElement) {
+        if (e.style.zoom) zoom *= Number(e.style.zoom);
+        if (!font && e.style.fontSize) font = parseFloat(e.style.fontSize);
+      }
+      return (this.textContent ?? '').length * (font || 13) * 0.6 * zoom;
+    },
+  });
+  const el = document.createElement('div');
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  try {
+    await act(async () => {
+      root.render(h(NoteMap, { input, view: { kind: 'overview' }, onView: () => {}, onOpen: () => {}, onOpenNotebook: () => {}, allLinks: false, onAllLinks: () => {} }));
+    });
+    const place = () => new Map([...el.querySelectorAll<HTMLElement>('[data-k]')].map((e) => [e.dataset.k!, { x: parseFloat(e.style.left), y: parseFloat(e.style.top), zoom: Number((e.firstElementChild as HTMLElement).style.zoom) }]));
+    const at1 = place();
+    expect(at1.size).toBe(5);
+    expect([...at1.values()].every((p) => p.zoom === 1)).toBe(true);
+    // Three wheel steps in one frame: one camera change, zoom 2 at the pointer (0, 0).
+    const area = [...el.querySelectorAll<HTMLElement>('div')].find((d) => d.style.touchAction === 'none')!;
+    const step = -Math.log(2) / 0.0012 / 3;
+    await act(async () => {
+      for (let i = 0; i < 3; i++) {
+        const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: step });
+        // happy-dom's WheelEvent leaves out the mouse position.
+        Object.defineProperties(e, { clientX: { value: 0 }, clientY: { value: 0 } });
+        area.dispatchEvent(e);
+      }
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    // Mid-gesture: the drawn map is scaled as one layer (no render, no layout), around the pointer.
+    const stage = el.querySelector('svg g[transform]')!.closest('svg')!.parentElement as HTMLElement;
+    expect(stage.style.transform).toMatch(/translate\(0px, 0px\) scale\(2(\.0+\d*)?\)/);
+    expect([...place().values()].every((p) => p.zoom === 1)).toBe(true);
+    // The gesture ends: one crisp render at the final zoom, the layer transform gone.
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    const at2 = place();
+    for (const [k, p] of at1) {
+      const q = at2.get(k)!;
+      expect(q.zoom).toBeCloseTo(2, 5);
+      expect(q.x).toBeCloseTo(p.x * 2, 3);
+      expect(q.y).toBeCloseTo(p.y * 2, 3);
+    }
+    // At rest no CSS scale anywhere: the lines zoom through one SVG transform.
+    expect([...el.querySelectorAll<HTMLElement>('[style]')].some((e) => e.style.transform.includes('scale'))).toBe(false);
+    expect(stage.style.willChange).toBe('');
+    expect(el.querySelector('svg g[transform]')?.getAttribute('transform')).toContain('scale(2');
+    // Line steps (deltaMode 1, other engines) zoom too: 3 lines = one 100 px wheel click.
+    await act(async () => {
+      const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 3, deltaMode: 1 });
+      Object.defineProperties(e, { clientX: { value: 0 }, clientY: { value: 0 } });
+      area.dispatchEvent(e);
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 250)); });
+    expect([...place().values()][0].zoom).toBeCloseTo(2 * Math.exp(-100 * 0.0012), 5);
+    // Focus mode hides the side panel; the map keeps its camera.
+    expect(el.textContent).toContain('Map · All notes');
+    await act(async () => {
+      root.render(h(NoteMap, { input, view: { kind: 'overview' }, onView: () => {}, onOpen: () => {}, onOpenNotebook: () => {}, allLinks: false, onAllLinks: () => {}, panel: false }));
+    });
+    expect(el.textContent).not.toContain('Map · All notes');
+    expect(el.querySelector('aside')).toBeNull();
+    expect([...place().values()][0].zoom).toBeCloseTo(2 * Math.exp(-100 * 0.0012), 5);
+  } finally {
+    await act(async () => root.unmount());
+    el.remove();
+    if (saved) Object.defineProperty(proto, 'offsetWidth', saved);
+    else delete (proto as { offsetWidth?: number }).offsetWidth;
+  }
+});

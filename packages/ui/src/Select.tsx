@@ -21,7 +21,7 @@ export function Select<T extends string>({ value, options, onChange, width = 200
         <Icon path={mdiChevronDown} size={18} style={{ transform: open ? 'rotate(180deg)' : undefined }} />
       </button>
       {open && (
-        <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 40000, padding: 4, borderRadius: 8, border: '1px solid var(--border)', backgroundColor: 'var(--bg-surface-high)', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' }}>
+        <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 40000, maxHeight: 'min(420px, 60vh)', overflowY: 'auto', padding: 4, borderRadius: 8, border: '1px solid var(--border)', backgroundColor: 'var(--bg-surface-high)', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' }}>
           {options.map(([v, label]) => (
             <button key={v} type="button" onClick={() => { onChange(v); setOpen(false); }} style={{
               display: 'block', width: '100%', textAlign: 'left', padding: '7px 10px', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 14,

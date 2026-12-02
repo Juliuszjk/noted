@@ -120,6 +120,12 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
   bolder, children indented with guide lines. A–Z / Date have no trees; Trash by date; search
   stays flat (Title / In the text). In a single notebook / tag view: grouping by the same
   kind = its tree; by the other kind / A–Z / Date = those groups inside it (no Pinned / Recent).
+- Hiding notebooks from the Notes view (2026-12-01): the sort menu (phone: the "Sort by" sheet,
+  rows "Show: <name>") lists the top-level notebooks only in the Notes view; unticking one hides
+  every note whose notebooks ALL lie in hidden top-level subtrees (`withoutHiddenNotebooks`,
+  `note-list.ts`), also from Recent and from search there; notes without a notebook always
+  show. Per device (desktop prefs `hiddenNotebooks`, phone SecureStore `noted_hidden_notebooks`);
+  the title shows "Notes · N hidden". Sidebar counts are not reduced.
 - Archiving / unarchiving a note (list menu, selection, note properties, phone note menu)
   offers "Only this" / "Archive all N" when notes sit under it in the link tree
   (`linkDescendants`: reachable through links AND deeper than it, depth = shortest distance
@@ -164,13 +170,86 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
 - A note made from a `[[` link (main editor and split pane, `createLinkedNote` in App.tsx) gets
   the linking note's notebooks AND tags; then the tag picker opens at the caret for the new note
   (heading "Tags of “…”"; Esc / click away skips it and gives the editor its focus back).
+- **Map view** (2026-12-01, rebuilt as v4 on 2026-12-02; desktop; looks and decisions in
+  `design.md` "Galaxy view"): view kind `map` (`NoteView`), nav row "Map" (opens the map where it
+  was left: prefs `mapScope` / `mapFocus`, per device; first time: the overview of all notes) and
+  "Show as map" in the note list menu (action `map`, not for locked notes; focuses that note, keeps
+  the scope unless the note is outside it). It covers the tab bar and the note (both stay mounted)
+  and takes the list's place (z-index 45, above the editor's sticky toolbar at 40); opening a note,
+  also in a new tab, leaves the map for the view it came from and shows the note; no close button
+  (leave through the nav). Shortcut `map` ("Open the map", Ctrl+M) opens it where it was left;
+  pressed in the map it goes back to the view it came from. Opening the map keeps focus mode as it
+  is; in the map, focus mode also hides the map's own side panel (`panel={false}`: the map takes
+  the whole width, the camera stays). Read-only: it never writes a note.
+  - Pure logic, tested (`note-map.test.ts`, `map-view.test.ts`): `note-map.ts` = `summarizeBody`
+    (body JSON -> first line, tasks per nearest heading, open tasks under a "Sprawdzenie" heading
+    = to verify, ❌ counted only there, each link once with the nearest h1 / h2 above it),
+    `buildNoteMap` (a note map: ring 1 = links + backlinks, headed links by heading, the rest by
+    notebook path relative to the scope; ring 2; loose "Further away" / "Not linked"; archived,
+    trashed and locked notes left out except the centre), `attentionLists`, `badgesOf`.
+    `map-tree.ts` = the trees: overview = one cluster per top-level notebook (+ "Unfiled"); a
+    notebook with a hub note (links under 2+ of its headings reaching >= 60 % of the notebook,
+    >= 6 notes) is that note's map inside the notebook (card, notebook chip above, the rest in
+    "Not in <hub>"); otherwise sub-notebooks, then note links like the link tree (each note once;
+    a note titled like its notebook stands for it); a notebook with only archived notes = muted
+    chip "Rok 2 · 94 archived". Focus on a note = its map with every further hop (`farInfo`, one
+    level per hop); focus on a notebook = its cluster alone. Chip counts = the whole branch; a note
+    in two top-level notebooks sits in both clusters (unique keys). `foldLevel`: the overview shows
+    levels 0-3, a focus 0-4 (3 / 2 when that would put too many notes on the map), deeper
+    branches fold into "+N". `map-layout.ts` = two-sided fan-out per tree (sides balanced by
+    height); EVERY node with children fans them out with curves into its own next column on its
+    side (one column per level, a column starts after the widest parent before it: no
+    overlaps); deeper levels smaller / dimmer (`mapLevelStyle`); clusters packed around the one
+    holding the most-linked note. `map-tint.ts` = branch tints from `--primary` turned in OKLCH
+    and mixes with `--bg-base`, computed in JS (WebKitGTK has no CSS relative colours).
+    `map-hover.ts` = hover hysteresis: a hover starts after the pointer rests 100 ms on a node
+    (60 ms when moving from a hovered node to another), clears 200 ms after leaving unless a node
+    is reached first; a fast sweep changes nothing. Selection stays immediate.
+  - `NoteMap.tsx` (HTML labels + SVG lines, app components and theme variables): side panel
+    (header "Map · <view>", back / forward over views (30), home = overview, scope Select, Status,
+    Fit, Find also in folded nodes (Enter / Shift+Enter, unfolds the chain), totals, the selected
+    note with Open / new tab / Focus or the notebook with Show notes / Focus, "Needs attention" /
+    "Nothing open" rows with "· <parent>" for repeated titles), status badges with tooltips,
+    portalled tooltip, hover or selection = the note's links the tree does not draw (dimming fades
+    in 150 ms); "Show all links" toggle (L, prefs `mapAllLinks`, per device, off by default) =
+    every link between notes on the map that the tree does not draw, as faint arcs (once per pair,
+    arrows both ends when mutual), the hovered / selected note's links still drawn stronger; click =
+    select, Enter = open (notebook: show its notes), Ctrl / middle click = new tab, double-click =
+    focus (found with `document.elementFromPoint`: the pointer capture makes the map the event
+    target), Esc = clear the selection, then the overview; "+N" unfolds in place (the chip stays
+    put on screen); drag pans, wheel zooms (0.2-4, at the pointer).
+    Drawn in SCREEN SPACE (no CSS scale on a layer: WebKitGTK composited the old
+    `transform: scale()` layer as a bitmap, so zoomed text was blurry): each node sits at
+    cam + x * k and lays its content out with CSS `zoom: k` (real font sizes, crisp); the SVG lines
+    use one `transform` attribute (vector). Labels and chips are measured in a hidden copy at
+    zoom 1 (`measureLayer`), so zooming never changes the layout; the view fits once they settle.
+    Wheel GESTURE (2026-12-02): while the wheel turns, the camera lives in a ref (`live`) and only
+    the stage div holding the SVG and the nodes gets `transform: translate() scale()` relative to
+    the drawn camera (`will-change: transform` only then): no React render, no text layout per
+    frame (blurry mid-gesture at most); 150 ms (`GESTURE_END`) after the last event the camera
+    takes `live` exactly (one crisp render, `flushSync`, transform removed in the same task). The
+    steps of one frame still add up. Measured in WebKitGTK 2.54, compositing on, 2560x1600: a
+    zoom gesture over the overview with "Show all links" went from 18-19 frames over 33 ms
+    (p95 126 ms) to 1-2 (p95 19 ms); focus "Sieć systemu" from 23 (p95 80 ms) to 1 (p95 18 ms).
+    What is left: the crisp render at a NEW large zoom (k ~2.5+) costs 70-120 ms once at the
+    gesture's end (new font sizes; nothing moves then). No zoom rungs any more (snapping the
+    final zoom to rungs gained nothing measurable and made the end jump by up to 2 %). Camera
+    writers other than the wheel (fit, Find / reveal, the "+N" anchor) cancel a running gesture;
+    a click or drag ends it where it is; wheel events during a drag are ignored; pointer moves do
+    not change the hover during a gesture (the map moving under a still pointer). Wheel deltas in
+    lines / pages (other engines) are turned into pixels (a line = 33 px). Lines fade with
+    `stroke-opacity` / `fill-opacity`, never `opacity` (an SVG `opacity` makes WebKit paint each
+    element into its own offscreen layer; all links on: p95 22-24 -> 18 ms with the nodes hidden). Live: App.tsx rebuilds `mapInput` from `metas` on every note change;
+    `mapSummaryOf` decodes only notes the map asks for and caches them by stored state (the open
+    note's newest unsaved edits are not in it); the camera stays where the user left it.
 - Keyboard shortcuts: registry `packages/ui/src/shortcuts.ts` (`SHORTCUT_ACTIONS` with
   defaults, combos like "Ctrl+Shift+[" from e.code, `matchesShortcut(e, id)`,
   `handleEditorShortcut` runs CHANGED formatting shortcuts and swallows their old defaults;
   unchanged ones stay with Tiptap's keymaps). Settings > Keyboard shortcuts
   (`ShortcutSettings.tsx`: record, remove, reset, clashes in red); overrides in localStorage
   `noted_shortcuts` (prefs.ts), set before render with `setShortcutOverrides`. App actions stop
-  propagation when handled. Fixed: Ctrl+1..8 / Ctrl+9 tabs, Ctrl+wheel zoom.
+  propagation when handled. Fixed: Ctrl+1..8 / Ctrl+9 tabs, Ctrl+wheel zoom. `map` (Ctrl+M,
+  checked free: no app, Tiptap / ProseMirror or WebKitGTK binding) toggles the Map view.
 - Touchpad pinch = MAGNIFIER of the note (like a browser's pinch: `magnifier.ts`, CSS transform
   on the note inside a sizer, no reflow, point under the pointer kept, scrolls both ways, back
   to 100 % ends it, reset on note change / zoom reset). WebKitGTK's own pinch magnifies the whole
@@ -547,6 +626,14 @@ drawer say "This device / phone only".
   sealed with its own key, uploaded at once; refused without a server; http images never loaded. Reminders: list / add (own in the catalog, or a chip in
   a note line) / update (done = `completeReminder`, snooze). `undo_last_change`: snapshot of
   title / body / notebooks / tags / flags before each change (table `history`); a created note goes to the trash.
+- `read_note section` (2026-12-01): only the blocks under the first heading containing the text
+  (folded), up to the next heading of the same or a higher level; no match = error listing the
+  headings. Token numbers stay those of the whole note.
+- `noted-digest` (2026-12-01, `src/digest.ts` -> `dist/noted-digest.mjs`): Claude Code hooks
+  `SessionStart` (`start`: task changes in the `Linux` notebook since the snapshot + the
+  "current thread" = the note whose `Katalogi:` / `Path:` line holds a prefix of the cwd) and
+  `SessionEnd` (`save`). Snapshot `DATA_DIR/digest-state`, sealed with the vault key, 0600.
+  Sync gives up after ~3 s ("offline copy"); any error prints nothing and exits 0.
 
 ## Updates and identifiers
 

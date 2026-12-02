@@ -20,9 +20,10 @@ export interface NoteListItem {
 
 // What the list shows: the main views of the navigation, or one notebook / tag. 'tree' shows
 // the note links as a tree (link-tree.ts) instead of a list, 'reminders' the reminders
-// (reminder-list.ts), 'claude' the notes Claude made.
+// (reminder-list.ts), 'claude' the notes Claude made, 'map' the Map view (NoteMap.tsx) over the
+// list and the note.
 export type NoteView =
-  | { kind: 'notes' | 'favorites' | 'archive' | 'trash' | 'tree' | 'published' | 'reminders' | 'claude' }
+  | { kind: 'notes' | 'favorites' | 'archive' | 'trash' | 'tree' | 'published' | 'reminders' | 'claude' | 'map' }
   | { kind: 'notebook' | 'tag'; id: string };
 
 // edited / created / title sort; notebook / tag group the list by them (newest first inside).
@@ -45,8 +46,25 @@ export const notesInView = (items: NoteListItem[], view: NoteView, subtree?: (no
       return items.filter((n) => !n.trashedAt && (n.notebooks ?? []).some((id) => ids.has(id)));
     }
     case 'tag': return items.filter((n) => !n.trashedAt && (n.tags ?? []).includes(view.id));
-    case 'reminders': return [];
+    case 'reminders':
+    case 'map': return [];
   }
+};
+
+// Notes view, "Show" in the sort menu: top-level notebooks hidden on this device. A note is left
+// out when it has notebooks and every one lies in a hidden top-level notebook or below it; notes
+// without a notebook always show. Hidden ids that are not top-level notebooks of `nodes` (deleted,
+// moved under another) hide nothing.
+export const withoutHiddenNotebooks = (items: NoteListItem[], nodes: { id: string; parent: string | null }[], hiddenTop: readonly string[]): NoteListItem[] => {
+  if (!hiddenTop.length) return items;
+  const hidden = new Set(hiddenTop);
+  const parent = new Map(nodes.map((n) => [n.id, n.parent]));
+  const inHidden = (id: string) => {
+    let at = id;
+    for (let i = 0; i < nodes.length && parent.get(at); i++) at = parent.get(at)!;
+    return parent.get(at) === null && hidden.has(at);
+  };
+  return items.filter((n) => !n.notebooks?.length || !n.notebooks.every(inHidden));
 };
 
 const sortValue = (n: NoteListItem, sort: NoteSort) => (sort === 'created' ? n.created ?? 0 : n.updatedAt);
