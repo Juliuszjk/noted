@@ -225,17 +225,32 @@ export const registerTools = (server: McpServer, notes: Notes, key: Uint8Array, 
 
   server.registerTool('read_note', {
     title: 'Read a note',
-    description: 'A note as Markdown with its properties. images: true also shows its images and drawings (as pictures, after the text).',
-    inputSchema: { id: z.string(), images: z.boolean().optional() },
+    description: 'A note as Markdown with its properties. images: true also shows its images and drawings (as pictures, after the text). section: only the part under the first heading whose text contains it (accents and case ignored), up to the next heading of the same or a higher level; saves reading the whole note.',
+    inputSchema: { id: z.string(), images: z.boolean().optional(), section: z.string().optional() },
   }, (args) => run(async () => {
     const n = await names();
     const visible = await notes.list();
     const { doc, meta, updatedAt } = await notes.open(args.id);
     const view = renderBody(noteBodyJson(doc), titleLookups(visible).linkTitle);
     const head = [`# ${meta.title || 'Untitled'}`, `(${describe({ id: args.id, meta, updatedAt }, n)}${getNoteFlag(doc, 'readOnly') ? ' · read-only' : ''})`].join('\n');
-    const result: Result = { content: [{ type: 'text', text: `${head}\n\n${view.markdown || '(empty)'}` }] };
+    let body = view.markdown;
+    let shown = view.nodes;
+    if (args.section?.trim()) {
+      const level = (b: { json: JSONContent }) => (b.json.type === 'heading' ? Number(b.json.attrs?.level) || 1 : 0);
+      const headingText = (b: { md: string }) => fold(b.md.replace(/^#+\s*/, ''));
+      const start = view.blocks.findIndex((b) => level(b) && headingText(b).includes(fold(args.section!.trim())));
+      if (start < 0) {
+        const headings = view.blocks.filter(level).map((b) => b.md);
+        return text(`No heading containing "${args.section}". Headings:\n${headings.join('\n') || '(none)'}`, true);
+      }
+      let end = start + 1;
+      while (end < view.blocks.length && !(level(view.blocks[end]) && level(view.blocks[end]) <= level(view.blocks[start]))) end++;
+      body = view.blocks.slice(start, end).map((b) => b.md).filter(Boolean).join('\n\n');
+      shown = new Map([...view.nodes].filter(([name]) => body.includes(`⟦${name}⟧`) || body.includes(`⟦${name}:`)));
+    }
+    const result: Result = { content: [{ type: 'text', text: `${head}\n\n${body || '(empty)'}` }] };
     if (args.images) {
-      for (const [name, node] of view.nodes) {
+      for (const [name, node] of shown) {
         if (!name.startsWith('image') && !name.startsWith('drawing')) continue;
         const picture = name.startsWith('image') ? await imagePicture(key, blobs, node) : await drawingPicture(node);
         result.content.push({ type: 'text', text: `⟦${name}⟧${typeof picture === 'string' ? `: ${picture}` : ''}` });

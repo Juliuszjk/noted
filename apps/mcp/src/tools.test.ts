@@ -96,6 +96,19 @@ describe('MCP tools', () => {
     expect((await call('read_note', { id: ids.lecture })).text).toMatch(/Grafy: wierzchołki i krawędzie$/);
   });
 
+  it('reads one section of a note', async () => {
+    const created = await call('create_note', { title: 'Wątek', markdown: '## Stan\n\nok\n\n### Pułapki\n\nuwaga\n\n## Do zrobienia\n\n- [ ] coś\n\n## Zmiany\n\n- wpis' });
+    const id = /id: ([\w-]+)/.exec(created.text)![1];
+    const stan = await call('read_note', { id, section: 'stan' });
+    expect(stan.text).toContain('## Stan\n\nok\n\n### Pułapki\n\nuwaga');
+    expect(stan.text).not.toContain('Do zrobienia');
+    const todo = await call('read_note', { id, section: 'do zrobienia' });
+    expect(todo.text).toMatch(/## Do zrobienia\n\n- \[ \] coś$/);
+    const missing = await call('read_note', { id, section: 'brak' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('## Zmiany');
+  });
+
   it('sets, lists and completes reminders', async () => {
     const own = await call('add_reminder', { at: '2030-01-05 18:00', text: 'Oddać projekt' });
     expect(own.text).toMatch(/key: own\//);
