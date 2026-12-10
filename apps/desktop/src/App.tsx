@@ -41,7 +41,7 @@ import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { mdiDotsVertical, mdiBookOutline, mdiDockLeft, mdiFormatListText, mdiCreationOutline } from '@mdi/js';
 import {
   SettingsDialog, LockScreen, VaultDialog, LockedNote, NotePicker, NoteEditor, UnlockScreen, NoteList, TabBar, StatusBar, NavPanel, NoteProperties, CatalogPicker, HistoryPreview,
-  IconBtn, Icon, tabDropIndex, placeTab, confirmDialog, messageDialog, showDialog, linkDescendants, archivedNotebooks, visibleNotebooks, notebookArchiveTargets, matchesShortcut, setShortcutOverrides, getShortcutOverrides, notesInView, withoutHiddenNotebooks, Resizer, RESIZE_SNAP, LinkTree, RemindersList, reminderEntries, dueReminderCount, reminderNotices, parseNoticeId, MISSED_WITHIN_MS, NAV_MIN_WIDTH, NAV_RAIL_WIDTH, PdfPreview,
+  IconBtn, Icon, tabDropIndex, placeTab, confirmDialog, messageDialog, showDialog, linkDescendants, archivedNotebooks, visibleNotebooks, notebookArchiveTargets, matchesShortcut, setShortcutOverrides, getShortcutOverrides, notesInView, withoutHiddenNotebooks, Resizer, RESIZE_SNAP, RemindersList, reminderEntries, dueReminderCount, reminderNotices, parseNoticeId, MISSED_WITHIN_MS, NAV_MIN_WIDTH, NAV_RAIL_WIDTH, PdfPreview,
   NoteMap, summarizeBody, inMapScope,
 } from '@noted/ui';
 import type { NoteSummary, NoteListItem, TextStats, NoteAction, NoteView, PropertyFlags, HistoryEntry, ImportedNote, AttachmentEntry, ReminderEntry, BodySummary, MapView, MapVaultInput } from '@noted/ui';
@@ -105,7 +105,7 @@ const rememberShownNotice = (id: string) => {
 };
 const PROBE_TIMEOUT_MS = 3000;
 
-const VIEW_TITLES = { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', tree: 'Links tree', published: 'Published', reminders: 'Reminders', claude: 'From Claude', map: 'Map' } as const;
+const VIEW_TITLES = { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', published: 'Published', reminders: 'Reminders', claude: 'From Claude', map: 'Map' } as const;
 
 // `restoreText`: a backup to restore at start (the vault was just set up from it).
 function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array; onLogout: (reason?: string) => void; restoreText?: string }) {
@@ -1071,15 +1071,25 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
   const savePdf = async (sheets: HTMLElement[], title: string) => {
     const path = await save({ defaultPath: exportFileName(title, 'pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] }).catch(() => null);
     if (!path) return;
+    // The PDF's title (its viewer tab) is the document title while printing: the note's title.
+    const savedTitle = document.title;
+    document.title = title.trim() || 'Untitled';
+    const restoreTitle = () => { document.title = savedTitle; };
     const remove = mountPrintSheets(sheets);
+    let keepTitle = false;
     try {
       await invoke('print_pdf', { path });
       showToast('PDF saved');
     } catch (e) {
-      if (String(e) === 'unsupported') printSheets(sheets);
-      else messageDialog('Saving the PDF failed', String(e), 'error');
+      if (String(e) === 'unsupported') {
+        // The print dialog reads the title after a short delay: restore it once printing is over.
+        keepTitle = true;
+        printSheets(sheets);
+        window.addEventListener('afterprint', restoreTitle, { once: true });
+      } else messageDialog('Saving the PDF failed', String(e), 'error');
     } finally {
       remove();
+      if (!keepTitle) restoreTitle();
     }
   };
   const saveExport = async (name: string, text: string, source?: { title: string; json: object; format: 'markdown' | 'text'; titles: Record<string, string> }) => {
@@ -1227,21 +1237,19 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
     const inView = notesInView(listItems, prefs.view, subtreeOf);
     return prefs.view.kind === 'notes' ? withoutHiddenNotebooks(inView, notebookTree, prefs.hiddenNotebooks) : inView;
   }, [listItems, prefs.view, subtreeOf, notebookTree, prefs.hiddenNotebooks]);
-  const topNotebooks = useMemo(() => notebookTree.filter((n) => !n.parent).map((n) => ({ id: n.id, name: n.name })), [notebookTree]);
   // Note links of each note: the trees inside notebooks and tags in the note list.
   const linksById = useMemo(() => new Map(metas.map(({ note, meta }) => [note.id, meta.links])), [metas]);
   const linksOf = useCallback((id: string) => linksById.get(id) ?? [], [linksById]);
-  // Links tree: the notes outside the archive and the trash.
-  const treeNotes = useMemo(
-    () => metas.filter((m) => !m.meta.trashedAt && !m.meta.archived).map(({ note, meta }) => ({ id: note.id, title: displayTitle(meta), links: meta.links })),
-    [metas],
-  );
   // ---- Map view (NoteMap): read-only, from the stored records ----
   // Task counts, headings and links of a note body, made when the map needs the note and kept
   // until the note changes. Only the notes on the map are decoded; locked notes never are.
   const mapSummaryCache = useRef(new Map<string, { state: string; summary: BodySummary }>());
+  // The stored notes by id, rebuilt when the list changes (the map asks for every note it shows).
+  const mapNoteIndex = useRef<{ list: NoteRecord[] | null; byId: Map<string, NoteRecord> }>({ list: null, byId: new Map() });
   const mapSummaryOf = useCallback((id: string): BodySummary | null => {
-    const note = notesRef.current.find((n) => n.id === id);
+    const index = mapNoteIndex.current;
+    if (index.list !== notesRef.current) { index.list = notesRef.current; index.byId = new Map(index.list.map((n) => [n.id, n])); }
+    const note = index.byId.get(id);
     if (!note?.yjs_state || decodeNoteMeta(note.content).locked) return null;
     const hit = mapSummaryCache.current.get(id);
     if (hit && hit.state === note.yjs_state) return hit.summary;
@@ -1259,7 +1267,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
     notebooks: notebookTree.map((n) => ({ id: n.id, name: n.name, parent: n.parent })),
     notes: metas.filter((m) => !m.meta.trashedAt).map(({ note, meta }) => ({
       id: note.id, title: displayTitle(meta), notebooks: meta.notebooks, links: meta.links, updatedAt: note.updated_at,
-      hidden: meta.archived || meta.locked, archived: meta.archived,
+      hidden: meta.archived || meta.locked, archived: meta.archived, excerpt: meta.excerpt,
     })),
     summaryOf: mapSummaryOf,
     now: Date.now(),
@@ -1369,18 +1377,24 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
   }, []);
 
   const counts = useMemo(() => ({
-    notes: notesInView(listItems, { kind: 'notes' }).length,
+    // Like the Notes list: without the top-level notebooks hidden from it.
+    notes: withoutHiddenNotebooks(notesInView(listItems, { kind: 'notes' }), notebookTree, prefs.hiddenNotebooks).length,
     favorites: notesInView(listItems, { kind: 'favorites' }).length,
     trash: notesInView(listItems, { kind: 'trash' }).length,
     archive: notesInView(listItems, { kind: 'archive' }).length,
     published: notesInView(listItems, { kind: 'published' }).length,
     claude: notesInView(listItems, { kind: 'claude' }).length,
     reminders: dueReminders,
-  }), [listItems, dueReminders]);
+  }), [listItems, dueReminders, notebookTree, prefs.hiddenNotebooks]);
   // In tree order; a parent counts the notes of its sub-notebooks too.
   // Notebooks whose notes are all archived are left out, except in the Archive view
   // (notebook-archive.ts).
   const hiddenNotebooks = useMemo(() => archivedNotebooks(notebookTree, listItems), [notebookTree, listItems]);
+  // The note list menu's SHOW section: top-level notebooks, without the archived ones.
+  const topNotebooks = useMemo(
+    () => notebookTree.filter((n) => !n.parent && !hiddenNotebooks.has(n.id)).map((n) => ({ id: n.id, name: n.name })),
+    [notebookTree, hiddenNotebooks],
+  );
   const navNotebooks = useMemo(
     () => visibleNotebooks(notebookTree, hiddenNotebooks, prefs.view).map((e) => ({
       id: e.id, name: e.name, parent: e.parent, depth: e.depth, archived: hiddenNotebooks.has(e.id),
@@ -1751,7 +1765,8 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
   };
   const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
   wheelRef.current = (e: WheelEvent) => {
-    if (!e.ctrlKey) return;
+    // A wheel the page already used (the map's zoom, the picture viewer) is no app zoom.
+    if (!e.ctrlKey || e.defaultPrevented) return;
     e.preventDefault();
     setZoom(prefs.zoom + (e.deltaY < 0 ? 0.1 : -0.1));
   };
@@ -1761,7 +1776,8 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
   pinchRef.current = (phase, scale) => {
     // An open picture viewer takes the pinch (it zooms the picture, not the note behind it).
     const taken = !window.dispatchEvent(new CustomEvent(PINCH_EVENT, { detail: { phase, scale }, cancelable: true }));
-    if (!taken) magnifier.pinch(phase, scale);
+    // The map covers the note: never magnify it from there (an empty or loading map has no handler).
+    if (!taken && prefs.view.kind !== 'map') magnifier.pinch(phase, scale);
   };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => shortcutsRef.current(e);
@@ -1842,13 +1858,6 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
                   onOpenNote={(id, newTab) => openNote(id, { newTab })}
                   onChange={changeReminder}
                   onCreate={createReminder}
-                  onHide={() => setPref('listHidden', true)}
-                />
-              ) : prefs.view.kind === 'tree' ? (
-                <LinkTree
-                  notes={treeNotes}
-                  activeId={activeNote?.id ?? null}
-                  onOpen={(id, newTab) => openNote(id, { newTab })}
                   onHide={() => setPref('listHidden', true)}
                 />
               ) : <NoteList

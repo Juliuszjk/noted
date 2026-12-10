@@ -14,8 +14,10 @@ import { allNodes, foldLevel, makeMapVault, sameMapView } from './map-tree';
 import type { MapTreeNode, MapVaultInput, MapView } from './map-tree';
 import { layoutMapTrees, mapChipH, MAP_GAPS, mapLevelStyle } from './map-layout';
 import type { MapBox } from './map-layout';
-import { mapTints, mixRgb, parseColor, toHex } from './map-tint';
+import { mapBadgeW, mapDotR, mapFocusSet, mapLinkPath, mapNoteCard, mapPalette, mapTreePath, zoomAt } from './map-draw';
 import { createHoverDelay } from './map-hover';
+import { easeZoom } from './map-zoom';
+import { PINCH_EVENT } from '@noted/editor/image-viewer';
 
 // The Map view (docs/features.md "Map view", design.md "Galaxy / Map"): an overview of every
 // cluster (one per top-level notebook), double-click = focus on one node's own map. Every level
@@ -33,6 +35,8 @@ import { createHoverDelay } from './map-hover';
 
 // Width of the side panel (the note list's default width: the map takes the list's place).
 const PANEL_W = 290;
+// Width of the card beside a clicked node while the side panel is hidden.
+const CARD_W = 280;
 // Views the back / forward buttons remember.
 const HISTORY = 30;
 // Wheel zoom range (text stays crisp at any zoom: it is laid out at its real size).
@@ -45,6 +49,7 @@ const FADE = 'opacity 150ms ease';
 const LINE_FADE = 'stroke-opacity 150ms ease, fill-opacity 150ms ease';
 // A wheel gesture ends this long after its last event (a touchpad's momentum keeps it going).
 const GESTURE_END = 150;
+
 
 export interface NoteMapProps {
   // Notebooks and notes (outside the trash) with a body summary per note (asked only for the
@@ -89,15 +94,14 @@ const chip: CSSProperties = {
 
 const cssVar = (name: string) => (typeof document === 'undefined' ? '' : getComputedStyle(document.documentElement).getPropertyValue(name).trim());
 
-// One wheel step (or the steps of one frame added up): the new zoom.
-const zoomStep = (k: number, deltaY: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, k * Math.exp(-deltaY * 0.0012)));
+const clampZoom = (k: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, k));
+// One wheel step: the new zoom.
+const zoomStep = (k: number, deltaY: number) => clampZoom(k * Math.exp(-deltaY * 0.0012));
+
 // A wheel event's vertical move in pixels (WebKitGTK and Chromium give pixels; line and page steps
 // come from other engines: a line = a third of a 100 px wheel click).
 const wheelPixels = (e: { deltaY: number; deltaMode: number }, pageHeight: number) =>
   e.deltaY * (e.deltaMode === 1 ? 100 / 3 : e.deltaMode === 2 ? pageHeight : 1);
-// The camera after zooming to k around the screen point (px, py).
-const zoomAt = (c: { x: number; y: number; k: number }, k: number, px: number, py: number) =>
-  ({ k, x: px - (px - c.x) * (k / c.k), y: py - (py - c.y) * (k / c.k) });
 // The hidden layer's label and chip widths ([data-w]) merged into `widths`; null = no change.
 const measureWidths = (el: HTMLElement, widths: ReadonlyMap<string, number>) => {
   let changed = false;
@@ -121,6 +125,10 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
   const [under, setUnder] = useState<string | null>(null);
   const point = (key: string | null) => { setUnder(key); hoverDelay.point(key); };
   const [selected, setSelected] = useState<string | null>(null);
+  // The node whose card shows beside it while the side panel is hidden (a click on the map sets
+  // it; a pan, Esc or a click on empty map puts the card away).
+  const [cardKey, setCardKey] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ key: string; x: number; y: number } | null>(null);
   const [query, setQuery] = useState('');
   const [jump, setJump] = useState(-1);
@@ -146,7 +154,10 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
 
   // Rebuilt when the notes change (live updates); bodies are summarised only when needed.
   const vault = useMemo(() => makeMapVault(input), [input]);
-  const base = useMemo(() => vault.base(), [vault]);
+  // Status and links of the notes on an overview / notebook view (a note's map has its own model):
+  // only the scope's notes, so a scoped view never summarises the rest of the vault.
+  const baseScope = view.kind === 'note' ? undefined : view.kind === 'notebook' ? view.id : scope;
+  const base = useMemo(() => (baseScope === undefined ? null : vault.base(baseScope)), [vault, baseScope]);
   const built = useMemo(() => vault.roots(view, scope), [vault, view, scope]);
   const { roots } = built;
   const foldAt = useMemo(() => foldLevel(roots, view.kind !== 'overview'), [roots, view.kind]);
@@ -158,34 +169,11 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
   // Branch tints from the theme's primary (computed here: WebKitGTK has no CSS relative colours).
   const primary = cssVar('--primary');
   const bgBase = cssVar('--bg-base');
-  const palette = useMemo(() => {
-    const tints = mapTints(primary);
-    const bg = parseColor(bgBase);
-    const cache = new Map<string, string>();
-    const mix = (c: string, pct: number) => {
-      const key = `${c}|${pct}`;
-      let out = cache.get(key);
-      if (!out) {
-        const rgb = parseColor(c);
-        out = rgb && bg ? toHex(mixRgb(rgb, bg, pct)) : `color-mix(in srgb, ${c} ${pct}%, var(--bg-base))`;
-        cache.set(key, out);
-      }
-      return out;
-    };
-    return { tint: (i: number) => tints[((i % tints.length) + tints.length) % tints.length], mix };
-  }, [primary, bgBase]);
+  const palette = useMemo(() => mapPalette(primary, bgBase), [primary, bgBase]);
   const { tint, mix } = palette;
 
-  const dotR = (n: MapTreeNode) => {
-    const s = mapLevelStyle(n.level);
-    const d = nd(n.id);
-    const cap = [2.5, 2.5, 1.5, 1, 0.8][Math.min(4, n.level)];
-    return s.r + (status && d ? Math.min(cap, Math.sqrt(d.open) * 0.4) : 0);
-  };
-  const badgeW = (n: MapTreeNode) => {
-    const d = n.kind === 'note' ? nd(n.id) : undefined;
-    return d ? badgesOf(d, status).length * 32 : 0;
-  };
+  const dotR = (n: MapTreeNode) => mapDotR(n, nd(n.id), status);
+  const badgeW = (n: MapTreeNode) => mapBadgeW(n.kind === 'note' ? nd(n.id) : undefined, status);
   // The cluster holding the most-linked note sits in the middle of the overview.
   const centre = useMemo(() => roots.findIndex((r) => !!base && allNodes(r).some((n) => n.kind === 'note' && n.id === base.centre.id)), [roots, base]);
   const aspect = size.w && size.h ? Math.round((size.w / size.h) * 10) / 10 : undefined;
@@ -298,7 +286,7 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
     fitPending.current = true;
     anchor.current = null;
     setExpanded(new Set());
-    setSelected(null); hoverDelay.clear(); setUnder(null); setTip(null); setJump(-1);
+    setSelected(null); setCardKey(null); hoverDelay.clear(); setUnder(null); setTip(null); setJump(-1);
   }, [viewKey]);
   useEffect(() => { if (!userMoved.current && !fitPending.current) fit(); }, [size.w, size.h]);
   // A view chosen elsewhere ("Show as map", Esc, the panel) joins the history.
@@ -316,32 +304,37 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
 
   // Wheel zoom at the pointer (a native listener: React's wheel listener is passive). During a
   // gesture the camera lives in `live` and only the stage's transform follows it (one GPU layer,
-  // no React render, no text layout); the steps of one animation frame add up into one move.
-  // GESTURE_END ms after the last event the camera takes `live` (one crisp render at the final
-  // zoom) and the transform goes. Nothing else writes the camera during a gesture: fit, reveal
-  // and the unfold anchor cancel it first, a click or drag ends it where it is.
+  // no React render, no text layout). The wheel (or a touchpad pinch) sets a target zoom and
+  // the drawn zoom glides toward it, one step per animation frame (map-zoom.ts): a wheel click
+  // never jumps x1.29 in one frame. GESTURE_END ms after the last event, once the glide has
+  // landed, the camera takes `live` (one crisp render at the final zoom) and the transform goes.
+  // Nothing else writes the camera during a gesture: fit, reveal and the unfold anchor cancel it
+  // first, a click or drag ends it where it is.
   const camRef = useRef(cam);
   camRef.current = cam;
   const gesture = useRef({ active: false, cancel: () => {}, end: () => {} });
+  // The last pointer position over the map (client coordinates): a pinch zooms around it.
+  const pointerAt = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     const el = area.current;
     if (!el) return;
-    const g = { live: null as null | { x: number; y: number; k: number }, dy: 0, x: 0, y: 0, frame: 0, timer: 0 };
+    type Cam = { x: number; y: number; k: number };
+    const g = { live: null as Cam | null, target: 1, pinchFrom: 1, x: 0, y: 0, at: 0, frame: 0, timer: 0, ending: false };
     const clearStage = () => {
       const st = stage.current;
       if (st) { st.style.transform = ''; st.style.willChange = ''; }
+      if (cardRef.current) cardRef.current.style.visibility = '';
     };
     const stop = () => {
       if (g.frame) cancelAnimationFrame(g.frame);
       if (g.timer) clearTimeout(g.timer);
-      g.frame = 0; g.timer = 0; g.dy = 0;
+      g.frame = 0; g.timer = 0; g.ending = false;
       g.live = null;
       gesture.current.active = false;
     };
-    const cancel = () => { if (g.live || g.frame) { stop(); clearStage(); } };
+    const cancel = () => { if (g.live) { stop(); clearStage(); } };
+    // The camera takes the zoom drawn now (a glide under way stops where it is).
     const end = () => {
-      // The last frame's steps first.
-      if (g.frame) { cancelAnimationFrame(g.frame); apply(); }
       const next = g.live;
       stop();
       if (!next) return;
@@ -350,46 +343,80 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
       flushSync(() => setCam(next));
       clearStage();
     };
-    const apply = () => {
+    // GESTURE_END ms after the last event; a glide still under way ends when it lands.
+    const settle = () => { g.timer = 0; if (g.frame) g.ending = true; else end(); };
+    const frame = (now: number) => {
       g.frame = 0;
+      const live = g.live;
+      if (!live) return;
+      // The first frame after a pause moves one frame's worth.
+      const k = easeZoom(live.k, g.target, g.at ? now - g.at : 16);
+      g.at = now;
+      const next = k === live.k ? live : zoomAt(live, k, g.x, g.y);
+      g.live = next;
+      // The drawn camera c moved onto `next`: screen = s * (c + p * c.k) + t.
       const c = camRef.current;
-      const from = g.live ?? c;
-      const k = zoomStep(from.k, g.dy);
-      g.dy = 0;
-      if (k === from.k) return;
-      const next = zoomAt(from, k, g.x, g.y);
+      const s = next.k / c.k;
       const st = stage.current;
+      if (st) st.style.transform = `translate(${next.x - s * c.x}px, ${next.y - s * c.y}px) scale(${s})`;
+      if (k !== g.target) g.frame = requestAnimationFrame(frame);
+      else if (g.ending) end();
+    };
+    // A new target zoom (from the current one) around the map point (x, y) on screen.
+    const zoomTo = (target: (k: number) => number, x: number, y: number) => {
       if (!g.live) {
+        const c = camRef.current;
+        if (target(c.k) === c.k) return;
         // A new gesture: the hover stays as it is while the map moves under the pointer (no
         // fades to repaint mid-gesture); the tooltip goes.
         gesture.current.active = true;
         setTip(null);
         userMoved.current = true;
         anchor.current = null;
+        g.live = c;
+        g.target = c.k;
+        const st = stage.current;
         if (st) st.style.willChange = 'transform';
+        // The card is not part of the drawn map: it waits for the crisp render at the new zoom.
+        if (cardRef.current) cardRef.current.style.visibility = 'hidden';
       }
-      g.live = next;
-      // The drawn camera c moved onto `next`: screen = s * (c + p * c.k) + t.
-      const s = next.k / c.k;
-      if (st) st.style.transform = `translate(${next.x - s * c.x}px, ${next.y - s * c.y}px) scale(${s})`;
+      g.target = target(g.target);
+      g.x = x;
+      g.y = y;
+      g.ending = false;
+      if (!g.frame) { g.at = 0; g.frame = requestAnimationFrame(frame); }
+      if (g.timer) clearTimeout(g.timer);
+      g.timer = window.setTimeout(settle, GESTURE_END);
     };
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
+      // Ctrl+wheel zooms the map as well (the app's own Ctrl+wheel zoom skips a used wheel).
       e.preventDefault();
       // Not while dragging (the drag owns the camera).
       if (drag.current) return;
       const r = el.getBoundingClientRect();
-      g.dy += wheelPixels(e, r.height);
-      g.x = e.clientX - r.left;
-      g.y = e.clientY - r.top;
-      if (!g.frame) g.frame = requestAnimationFrame(apply);
-      if (g.timer) clearTimeout(g.timer);
-      g.timer = window.setTimeout(end, GESTURE_END);
+      const dy = wheelPixels(e, r.height);
+      zoomTo((k) => zoomStep(k, dy), e.clientX - r.left, e.clientY - r.top);
+    };
+    // A touchpad pinch (desktop: lib.rs sends it, App.tsx hands it out) zooms the map, not the
+    // note under it: its scale counts from the start of the pinch.
+    const onPinch = (e: Event) => {
+      const { phase, scale } = (e as CustomEvent<{ phase?: string; scale?: number }>).detail ?? {};
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (phase === 'begin') { g.pinchFrom = g.live ? g.target : camRef.current.k; return; }
+      if (drag.current || phase !== 'change' || !scale) return;
+      const r = el.getBoundingClientRect();
+      const p = pointerAt.current;
+      const x = p ? Math.min(r.width, Math.max(0, p.x - r.left)) : r.width / 2;
+      const y = p ? Math.min(r.height, Math.max(0, p.y - r.top)) : r.height / 2;
+      const from = g.pinchFrom;
+      zoomTo(() => clampZoom(from * scale), x, y);
     };
     gesture.current.cancel = cancel;
     gesture.current.end = end;
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => { el.removeEventListener('wheel', onWheel); cancel(); };
+    window.addEventListener(PINCH_EVENT, onPinch);
+    return () => { el.removeEventListener('wheel', onWheel); window.removeEventListener(PINCH_EVENT, onPinch); cancel(); };
   }, [roots.length > 0]);
 
   // Bring a node into view: always to the middle (Find), or only when it is off screen.
@@ -520,10 +547,7 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
   const focusNode = focusKey ? nodes.get(focusKey) ?? null : null;
   const focusData = focusNode?.kind === 'note' ? nd(focusNode.id) : undefined;
   const linkedIds = new Set([...(focusData?.out ?? []), ...(focusData?.inn ?? [])]);
-  const focusSet = focusNode ? new Set([
-    focusNode.key, ...(focusNode.parent ? [focusNode.parent.key] : []), ...focusNode.kids.map((k) => k.key),
-    ...[...linkedIds].flatMap((id) => boxesOfNote.get(id) ?? []),
-  ]) : null;
+  const focusSet = focusNode ? mapFocusSet(focusNode, linkedIds, (id) => boxesOfNote.get(id)) : null;
   const dimmed = (key: string) => (!!focusSet && !focusSet.has(key)) || (!!q && !matchKeys.has(key));
   const where = (n: MapTreeNode) => {
     if (n.kind !== 'note') return n.id ? vault.notebookPath(n.id).join(' / ') : 'Notes without a notebook';
@@ -547,17 +571,13 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
     const p = B.get(b.from);
     if (!p) continue;
     if (b.link === 'top') {
-      lines.push(<path key={`t${b.key}`} d={`M${p.x} ${p.y - p.h / 2}V${b.y + b.h / 2}`} stroke={mix(tint(0), 45)} strokeWidth={1.25} fill="none" />);
+      lines.push(<path key={`t${b.key}`} d={mapTreePath(p, b)} stroke={mix(tint(0), 45)} strokeWidth={1.25} fill="none" />);
       continue;
     }
     const st = mapLevelStyle(b.node.level);
     const hot = !focusSet || (focusSet.has(b.key) && focusSet.has(p.key));
-    const s = b.side;
-    const ax = p.mode === 'root' ? p.x + s * p.w / 2 : p.x + s * (p.w + 2);
-    const ex = b.x - s * 2;
-    const m = (ax + ex) / 2;
     lines.push(
-      <path key={`f${b.key}`} d={`M${ax} ${p.y}C${m} ${p.y} ${m} ${b.y} ${ex} ${b.y}`} fill="none"
+      <path key={`f${b.key}`} d={mapTreePath(p, b)} fill="none"
         stroke={mix(tint(b.node.tint), b.node.level <= 1 ? 45 : 35)} strokeWidth={b.node.level <= 1 ? 1.25 : 1}
         style={{ strokeOpacity: (hot ? 1 : 0.35) * Math.min(1, st.opacity + 0.1), transition: LINE_FADE }} />,
     );
@@ -565,28 +585,17 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
 
   // Links the tree does not draw: the hovered / selected note's (out solid with an arrow, in
   // dashed), and with "Show all links" every other one, fainter.
-  const ptOf = (key: string, toward: { x: number; y: number }) => {
-    const b = B.get(key)!;
-    if (b.side === 0) { const s = toward.x >= b.x ? 1 : -1; return { x: b.x + s * b.w / 2, y: b.y, dir: s }; }
-    const cx = b.x + b.side * b.r;
-    const dir = Math.sign(toward.x - cx) || -b.side;
-    // Toward the label side: leave from the label's end, so the line never crosses it.
-    if (dir === b.side) return { x: b.x + b.side * (b.w + 4), y: b.y, dir };
-    return { x: cx + dir * (b.r + 2), y: b.y, dir };
-  };
-  const arrow = (z: { x: number; y: number; dir: number }) => `M${z.x} ${z.y}L${z.x + z.dir * 6} ${z.y - 3.5}L${z.x + z.dir * 6} ${z.y + 3.5}Z`;
   const linkLine = (from: string, to: string, look: { dashed?: boolean; faint?: boolean; both?: boolean }) => {
     const A = B.get(from), Z = B.get(to);
     if (!A || !Z) return null;
-    const a = ptOf(from, Z), z = ptOf(to, A);
-    const d = a.dir === z.dir && Math.abs(a.x - z.x) < 80 ? 36 + Math.abs(a.y - z.y) * 0.15 : Math.max(40, Math.abs(a.x - z.x) * 0.4);
+    const path = mapLinkPath(A, Z);
     const opacity = look.faint ? (focusNode ? 0.1 : 0.2) : look.dashed ? 0.45 : 0.6;
     const arrowStyle = { fillOpacity: opacity, transition: LINE_FADE };
     return (
       <g key={`${look.faint ? 'a' : 'h'}${from}>${to}`}>
-        <path d={`M${a.x} ${a.y}C${a.x + a.dir * d} ${a.y} ${z.x + z.dir * d} ${z.y} ${z.x} ${z.y}`} fill="none" stroke="var(--primary)" strokeWidth={look.faint ? 1 : 1.25} strokeDasharray={look.dashed ? '4 3' : undefined} style={{ strokeOpacity: opacity, transition: LINE_FADE }} />
-        <path d={arrow(z)} fill="var(--primary)" style={arrowStyle} />
-        {look.both && <path d={arrow(a)} fill="var(--primary)" style={arrowStyle} />}
+        <path d={path.line} fill="none" stroke="var(--primary)" strokeWidth={look.faint ? 1 : 1.25} strokeDasharray={look.dashed ? '4 3' : undefined} style={{ strokeOpacity: opacity, transition: LINE_FADE }} />
+        <path d={path.head} fill="var(--primary)" style={arrowStyle} />
+        {look.both && <path d={path.tail} fill="var(--primary)" style={arrowStyle} />}
       </g>
     );
   };
@@ -644,6 +653,55 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
   const tipNode = tip ? nodes.get(tip.key) : undefined;
   const tipData = tipNode?.kind === 'note' ? nd(tipNode.id) : undefined;
   const canFocus = (n: MapTreeNode) => !!focusView(n);
+
+  // ---- with the side panel hidden (focus mode), a click shows a card beside the node: what the
+  // panel's selection block would show, shorter ----
+  let card: ReactNode = null;
+  const cardBox = !panel && selNode && cardKey === sel ? B.get(selNode.key) : undefined;
+  const cardNotebook = selNode && (selNode.kind === 'notebook' || selNode.kind === 'archived') ? selNode.id : null;
+  if (cardBox && selNode && (selData || cardNotebook)) {
+    const sx = cam.x + cardBox.x * cam.k, sy = cam.y + cardBox.y * cam.k;
+    // Only while its node is on screen.
+    if (sx >= 0 && sx <= size.w && sy >= 0 && sy <= size.h) {
+      const gap = (cardBox.h / 2) * cam.k + 8;
+      // Under the node (above it in the lower part of the map), starting where its label starts.
+      const left = Math.max(8, Math.min(size.w - CARD_W - 8, cardBox.side > 0 ? sx - 6 : cardBox.side < 0 ? sx - CARD_W + 6 : sx - CARD_W / 2));
+      const place: CSSProperties = sy > size.h * 0.6 ? { top: 'auto', bottom: size.h - sy + gap } : { top: sy + gap };
+      const text = selData ? mapNoteCard(vault, selData) : null;
+      card = (
+        <div
+          ref={cardRef}
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          style={{ ...popoverStyle, left, ...place, width: CARD_W, minWidth: 0, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4, cursor: 'default' }}
+        >
+          <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{selNode.label}</div>
+          {selData ? (
+            <>
+              <div style={{ ...ellipsis, fontSize: 12, color: 'var(--text-muted)' }}>{text?.notebook}</div>
+              {text?.excerpt && (
+                <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--text-muted)', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere' } as CSSProperties}>{text.excerpt}</div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
+                <button type="button" title="Open the note (Enter)" style={primaryButton} onClick={() => onOpen(selData.id, false)}>Open</button>
+                <IconBtn icon={mdiTabPlus} title="Open in a new tab (Ctrl+Enter, Ctrl+click or middle click)" onClick={() => onOpen(selData.id, true)} />
+              </div>
+            </>
+          ) : cardNotebook && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+                {vault.notebookPath(cardNotebook).join(' / ')}
+                {selNode.kind === 'archived' ? ` · ${plural(selNode.count, 'archived note')}, not on the map` : ` · ${plural(selNode.count, 'note')}`}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
+                <button type="button" title="Show this notebook's notes in the list (Enter)" style={primaryButton} onClick={() => onOpenNotebook(cardNotebook)}>Show notes</button>
+              </div>
+            </>
+          )}
+        </div>
+      );
+    }
+  }
 
   const row = ({ t, d }: { t: MapTreeNode; d: MapNode }, quiet: boolean) => (
     <div
@@ -771,14 +829,17 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
           if (e.button !== 0) return;
           // A click or drag during a wheel gesture: the gesture ends where it is.
           gesture.current.end();
-          drag.current = { x: e.clientX, y: e.clientY, sx: cam.x, sy: cam.y };
+          // The camera as the gesture left it (`cam` of this render is the one before it).
+          const c = camRef.current;
+          drag.current = { x: e.clientX, y: e.clientY, sx: c.x, sy: c.y };
           moved.current = false;
           (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
         }}
         onPointerMove={(e) => {
+          pointerAt.current = { x: e.clientX, y: e.clientY };
           const d = drag.current;
           if (d) {
-            if (!moved.current && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) { moved.current = true; setGrabbing(true); setTip(null); }
+            if (!moved.current && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) { moved.current = true; setGrabbing(true); setTip(null); setCardKey(null); }
             if (moved.current) { setCam((c) => ({ ...c, x: d.sx + e.clientX - d.x, y: d.sy + e.clientY - d.y })); userMoved.current = true; anchor.current = null; }
             return;
           }
@@ -800,7 +861,7 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
             const n = key ? nodes.get(key) : undefined;
             if (moreKey) toggleMore(moreKey);
             else if (n?.kind === 'note' && n.id && (e.ctrlKey || e.metaKey)) onOpen(n.id, true);
-            else setSelected(key);
+            else { setSelected(key); setCardKey(key); }
           }
           moved.current = false;
         }}
@@ -830,8 +891,9 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
           </svg>
           {nodeEls}
         </div>
+        {card}
       </div>
-      {tipNode && tipData && tip && createPortal(<Tooltip n={tipData} x={tip.x} y={tip.y} where={where(tipNode)} canFocus={canFocus(tipNode)} />, document.body)}
+      {tipNode && tipData && tip && !(card && tip.key === sel) && createPortal(<Tooltip n={tipData} x={tip.x} y={tip.y} where={where(tipNode)} canFocus={canFocus(tipNode)} />, document.body)}
     </div>
   );
 }

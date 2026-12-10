@@ -275,14 +275,17 @@ export const makeMapVault = (v: MapVaultInput) => {
     return model ? { model, tree: finish(noteTree(model, farInfo(model), title)) } : null;
   };
 
-  // Status and links of every note that may be on the map (any view): a model of all notes.
-  let baseModel: NoteMapModel | null | undefined;
-  const base = () => {
-    if (baseModel === undefined) {
-      const centre = defaultMapCentre(v.notes, null);
-      baseModel = centre ? build(centre, null) : null;
+  // Status and links of every note a view of the scope may show (null: every note): a model of
+  // the scope's notes. Only these bodies are summarised (decrypted, in the app).
+  const baseModels = new Map<string, NoteMapModel | null>();
+  const base = (scope: string | null = null) => {
+    const key = scope ?? '';
+    if (!baseModels.has(key)) {
+      const pool = scope ? subtree(scope) : null;
+      const centre = defaultMapCentre(v.notes, pool);
+      baseModels.set(key, centre ? build(centre, scope) : null);
     }
-    return baseModel;
+    return baseModels.get(key) ?? null;
   };
 
   const roots = (view: MapView, scope: string | null): { roots: MapTreeNode[]; model: NoteMapModel | null } => {

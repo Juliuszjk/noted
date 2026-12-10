@@ -59,7 +59,7 @@ export const loadPrefs = (): Prefs => {
     const data = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     const view = data.view && typeof data.view.kind === 'string' ? data.view : DEFAULTS.view;
     return {
-      view: ['notes', 'favorites', 'archive', 'trash', 'tree', 'published', 'claude'].includes(view.kind) || (['notebook', 'tag'].includes(view.kind) && typeof view.id === 'string') ? view : DEFAULTS.view,
+      view: ['notes', 'favorites', 'archive', 'trash', 'published', 'claude'].includes(view.kind) || (['notebook', 'tag'].includes(view.kind) && typeof view.id === 'string') ? view : DEFAULTS.view,
       // "By notebook" / "By tag" used to be sorts: now groupings, sorted by last edit.
       sort: ['edited', 'created', 'title'].includes(data.sort) ? data.sort : 'edited',
       grouping: ['notebook', 'tag', 'az', 'date'].includes(data.grouping) ? data.grouping

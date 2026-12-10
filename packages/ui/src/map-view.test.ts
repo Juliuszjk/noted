@@ -143,6 +143,19 @@ describe('map trees', () => {
     expect(base.nodes.has('old1')).toBe(false);
   });
 
+  it('limits a scoped base model to the scope, and summarises only its notes', () => {
+    const asked: string[] = [];
+    const input = vaultInput();
+    const scoped = makeMapVault({ ...input, summaryOf: (id) => { asked.push(id); return input.summaryOf(id); } });
+    const base = scoped.base('studia')!;
+    expect(base.centre.id).toBe('Semestr 5');
+    expect([...base.nodes.keys()].sort()).toEqual(['Rok 3', 'Semestr 5', 'deep', 'l1a', 'l1b', 'l2a', 'subj1', 'subj2']);
+    expect(asked.sort()).toEqual(['Rok 3', 'Semestr 5', 'deep', 'l1a', 'l1b', 'l2a', 'subj1', 'subj2']);
+    // Asked again: the same model, nothing summarised twice.
+    expect(scoped.base('studia')).toBe(base);
+    expect(asked.length).toBe(8);
+  });
+
   it('compares views and shortens long notebook paths', () => {
     expect(sameMapView({ kind: 'overview' }, { kind: 'overview' })).toBe(true);
     expect(sameMapView({ kind: 'note', id: 'a' }, { kind: 'note', id: 'a' })).toBe(true);

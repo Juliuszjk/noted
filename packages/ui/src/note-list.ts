@@ -18,12 +18,11 @@ export interface NoteListItem {
   createdBy?: string | null;
 }
 
-// What the list shows: the main views of the navigation, or one notebook / tag. 'tree' shows
-// the note links as a tree (link-tree.ts) instead of a list, 'reminders' the reminders
-// (reminder-list.ts), 'claude' the notes Claude made, 'map' the Map view (NoteMap.tsx) over the
+// What the list shows: the main views of the navigation, or one notebook / tag. 'reminders' the
+// reminders (reminder-list.ts), 'claude' the notes Claude made, 'map' the Map view (NoteMap.tsx) over the
 // list and the note.
 export type NoteView =
-  | { kind: 'notes' | 'favorites' | 'archive' | 'trash' | 'tree' | 'published' | 'reminders' | 'claude' | 'map' }
+  | { kind: 'notes' | 'favorites' | 'archive' | 'trash' | 'published' | 'reminders' | 'claude' | 'map' }
   | { kind: 'notebook' | 'tag'; id: string };
 
 // edited / created / title sort; notebook / tag group the list by them (newest first inside).
@@ -34,8 +33,7 @@ export type NoteSort = 'edited' | 'created' | 'title' | 'notebook' | 'tag';
 export const notesInView = (items: NoteListItem[], view: NoteView, subtree?: (notebookId: string) => ReadonlySet<string>): NoteListItem[] => {
   const live = (n: NoteListItem) => !n.trashedAt && !n.archived;
   switch (view.kind) {
-    case 'notes':
-    case 'tree': return items.filter(live);
+    case 'notes': return items.filter(live);
     case 'favorites': return items.filter((n) => live(n) && n.favorite);
     case 'claude': return items.filter((n) => live(n) && n.createdBy === 'claude');
     case 'published': return items.filter((n) => !n.trashedAt && n.published);

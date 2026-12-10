@@ -1,11 +1,19 @@
 // @vitest-environment happy-dom
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { createElement as h, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Editor } from '@tiptap/core';
 import * as Y from 'yjs';
 import { createSchemaExtensions } from '@noted/editor';
 import { NoteList, TabBar, StatusBar, TopToolbar, NavPanel, NoteProperties } from '../index';
+
+// The settings dialog asks the server for the vault and account stats on mount; the tests have no
+// server, so these calls fail here (as with no server) instead of reaching the configured address.
+vi.mock('@noted/sync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@noted/sync')>()),
+  fetchVault: async () => null,
+  fetchAccountStats: async () => { throw new Error('no server in tests'); },
+}));
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -346,7 +354,7 @@ it('Map view: zooming scales the drawing in screen space and never changes the l
     const at1 = place();
     expect(at1.size).toBe(5);
     expect([...at1.values()].every((p) => p.zoom === 1)).toBe(true);
-    // Three wheel steps in one frame: one camera change, zoom 2 at the pointer (0, 0).
+    // Three wheel steps at once: target zoom 2 at the pointer (0, 0), reached by a glide.
     const area = [...el.querySelectorAll<HTMLElement>('div')].find((d) => d.style.touchAction === 'none')!;
     const step = -Math.log(2) / 0.0012 / 3;
     await act(async () => {
@@ -358,12 +366,16 @@ it('Map view: zooming scales the drawing in screen space and never changes the l
       }
     });
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    // Mid-gesture: the drawn map is scaled as one layer (no render, no layout), around the pointer.
+    // Mid-gesture: the drawn map is scaled as one layer (no render, no layout), around the
+    // pointer, on its way to zoom 2 (never all of it in one frame).
     const stage = el.querySelector('svg g[transform]')!.closest('svg')!.parentElement as HTMLElement;
-    expect(stage.style.transform).toMatch(/translate\(0px, 0px\) scale\(2(\.0+\d*)?\)/);
+    const mid = /translate\(0px, 0px\) scale\(([\d.]+)\)/.exec(stage.style.transform);
+    expect(Number(mid?.[1])).toBeGreaterThan(1);
+    expect(Number(mid?.[1])).toBeLessThan(2);
     expect([...place().values()].every((p) => p.zoom === 1)).toBe(true);
-    // The gesture ends: one crisp render at the final zoom, the layer transform gone.
-    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    // The glide lands and the gesture ends: one crisp render at the final zoom, the layer
+    // transform gone.
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
     const at2 = place();
     for (const [k, p] of at1) {
       const q = at2.get(k)!;
@@ -381,7 +393,7 @@ it('Map view: zooming scales the drawing in screen space and never changes the l
       Object.defineProperties(e, { clientX: { value: 0 }, clientY: { value: 0 } });
       area.dispatchEvent(e);
     });
-    await act(async () => { await new Promise((r) => setTimeout(r, 250)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect([...place().values()][0].zoom).toBeCloseTo(2 * Math.exp(-100 * 0.0012), 5);
     // Focus mode hides the side panel; the map keeps its camera.
     expect(el.textContent).toContain('Map · All notes');

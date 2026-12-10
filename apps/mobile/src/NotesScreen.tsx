@@ -20,7 +20,7 @@ import {
   mdiTabPlus, mdiLock, mdiLockOutline, mdiLockOpenVariantOutline, mdiChevronDown, mdiChevronRight, mdiSwapHorizontal, mdiSwapVertical, mdiViewSplitVertical, mdiViewSplitHorizontal, mdiClose,
   mdiCheckboxMarkedCircle, mdiCheckboxBlankCircleOutline,
   mdiDotsVertical, mdiSelectAll, mdiSortVariant, mdiPencilOutline, mdiCalendarOutline, mdiSortAlphabeticalAscending, mdiBookOutline, mdiPound,
-  mdiCheckboxMarkedOutline, mdiCheckboxBlankOutline,
+  mdiCheckboxMarkedOutline, mdiCheckboxBlankOutline, mdiHomeOutline, mdiFitToScreenOutline, mdiNoteTextOutline,
 } from '@mdi/js';
 import { searchSections, searchHighlights, relativeTime, notesInView, withoutHiddenNotebooks } from '@noted/ui/src/note-list';
 import { buildNoteRows, linkDescendants } from '@noted/ui/src/note-groups';
@@ -30,8 +30,11 @@ import { File, Paths } from 'expo-file-system';
 import type { NoteSort } from '@noted/ui/src/note-list';
 import * as SecureStore from 'expo-secure-store';
 import type { NoteView } from '@noted/ui/src/note-list';
-import { buildLinkTree, filterTree, foldTree } from '@noted/ui/src/link-tree';
 import { notePlaces } from '@noted/ui/src/note-place';
+import { inMapScope, summarizeBody } from '@noted/ui/src/note-map';
+import type { BodySummary } from '@noted/ui/src/note-map';
+import type { MapVaultInput, MapView } from '@noted/ui/src/map-tree';
+import { MapScreen } from './MapScreen';
 import { seal, unseal, decryptBlob, base64ToBytes, bytesToBase64, deriveAuthToken, generateSalt } from '@noted/crypto';
 import {
   LocalNoteStore, LocalBlobStore, runSyncEngine, uploadPendingBlobs, decodeNoteMeta, displayTitle, markNoteCreated,
@@ -413,23 +416,13 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
     try { SecureStore.setItem(HIDDEN_NOTEBOOKS_KEY, JSON.stringify(next)); } catch { /* not kept */ }
     return next;
   });
-  const topNotebooks = useMemo(() => catalog.tree.filter((n) => !n.parent), [catalog]);
+  // Top-level notebooks for the sort sheet's Show rows, without the archived ones.
+  const topNotebooks = useMemo(() => catalog.tree.filter((n) => !n.parent && !hiddenNotebooks.has(n.id)), [catalog, hiddenNotebooks]);
   const hiddenCount = topNotebooks.filter((n) => hiddenTop.includes(n.id)).length;
   const viewItems = useMemo(() => {
     const inView = notesInView(items, view, subtreeOf);
     return view.kind === 'notes' ? withoutHiddenNotebooks(inView, catalog.tree, hiddenTop) : inView;
   }, [items, view, subtreeOf, catalog, hiddenTop]);
-  // Links tree view: notes outside the archive and the trash, drawn like `tree`.
-  const treeRows = useMemo(() => buildLinkTree(items.filter((n) => !n.trashedAt && !n.archived)
-    .map((n) => ({ id: n.id, title: n.title, links: metas.get(n.id)?.links ?? [] }))), [items, metas]);
-  // Folded branches (row keys) of the tree.
-  const [folded, setFolded] = useState<Set<string>>(() => new Set());
-  const visibleTree = useMemo(() => (query.trim() ? filterTree(treeRows, query) : foldTree(treeRows, folded)), [treeRows, query, folded]);
-  const toggleFold = (key: string) => setFolded((set) => {
-    const next = new Set(set);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    return next;
-  });
   // Search matches in bold.
   const marked = (text: string) => (query.trim()
     ? searchHighlights(text, query).map((p, i) => (p.hit ? <Text key={i} style={styles.hit}>{p.text}</Text> : p.text))
@@ -564,19 +557,84 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
   }, [dbStore]);
 
   const counts = useMemo(() => ({
-    notes: notesInView(items, { kind: 'notes' }).length,
+    // Like the Notes list: without the top-level notebooks hidden from it.
+    notes: withoutHiddenNotebooks(notesInView(items, { kind: 'notes' }), catalog.tree, hiddenTop).length,
     favorites: notesInView(items, { kind: 'favorites' }).length,
     archive: notesInView(items, { kind: 'archive' }).length,
     trash: notesInView(items, { kind: 'trash' }).length,
-    tree: treeRows.filter((r) => r.depth === 0).length,
     published: notesInView(items, { kind: 'published' }).length,
     claude: notesInView(items, { kind: 'claude' }).length,
     reminders: dueReminderCount(reminderList, new Date(now)),
-  }), [items, treeRows, reminderList, now]);
+  }), [items, reminderList, now, catalog, hiddenTop]);
   const viewPath = view.kind === 'notebook' ? catalog.tree.find((n) => n.id === view.id)?.path : undefined;
   const viewTitle = view.kind === 'notebook' ? catalog.notebooks.find((n) => n.id === view.id)?.name ?? 'Notebook'
     : view.kind === 'tag' ? `#${catalog.tags.find((t) => t.id === view.id)?.name ?? 'tag'}`
-    : { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', tree: 'Links tree', published: 'Published', reminders: 'Reminders', claude: 'From Claude', map: 'Map' }[view.kind];
+    : { notes: 'Notes', favorites: 'Favorites', archive: 'Archive', trash: 'Trash', published: 'Published', reminders: 'Reminders', claude: 'From Claude', map: 'Map' }[view.kind];
+
+  // ---- Map view (MapScreen, like the desktop's): read-only, from the stored notes ----
+  // Task counts, headings and links of a note body, made when the map needs the note and kept
+  // until the note changes. Locked notes are never decoded.
+  const notesById = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes]);
+  const notesByIdRef = useRef(notesById);
+  notesByIdRef.current = notesById;
+  const mapSummaryCache = useRef(new Map<string, { state: string; summary: BodySummary }>());
+  const mapSummaryOf = useCallback((id: string): BodySummary | null => {
+    const note = notesByIdRef.current.get(id);
+    if (!note?.yjs_state || metasRef.current.get(id)?.locked) return null;
+    const hit = mapSummaryCache.current.get(id);
+    if (hit && hit.state === note.yjs_state) return hit.summary;
+    let summary: BodySummary | null = null;
+    try { summary = summarizeBody(noteBodyJson(docFromSealed(masterKey, note.yjs_state))); } catch { /* unreadable note */ }
+    if (summary) mapSummaryCache.current.set(id, { state: note.yjs_state, summary });
+    return summary;
+  }, [masterKey]);
+  // Notebooks and notes (outside the trash) as the map wants them; follows every change.
+  const mapInput = useMemo<MapVaultInput | null>(() => (view.kind !== 'map' ? null : {
+    notebooks: catalog.tree.map((n) => ({ id: n.id, name: n.name, parent: n.parent })),
+    notes: [...metas.entries()].filter(([, m]) => !m.trashedAt).map(([id, meta]) => ({
+      id, title: displayTitle(meta), notebooks: meta.notebooks, links: meta.links, updatedAt: notesById.get(id)?.updated_at ?? 0,
+      hidden: meta.archived || meta.locked, archived: meta.archived, excerpt: meta.excerpt,
+    })),
+    summaryOf: mapSummaryOf,
+    now: Date.now(),
+  }), [view.kind, metas, notesById, catalog, mapSummaryOf]);
+  // Scope and focus, kept on this phone: the map opens where it was left.
+  const [mapPrefs, setMapPrefsState] = useState<{ scope: string | null; focus: MapView | null }>(() => {
+    try {
+      const v = JSON.parse(SecureStore.getItem(MAP_KEY) ?? '{}');
+      const focus = v.focus && (v.focus.kind === 'note' || v.focus.kind === 'notebook') && typeof v.focus.id === 'string' ? v.focus as MapView : null;
+      return { scope: typeof v.scope === 'string' ? v.scope : null, focus };
+    } catch { return { scope: null, focus: null }; }
+  });
+  const setMapPrefs = (change: (p: typeof mapPrefs) => typeof mapPrefs) => setMapPrefsState((p) => {
+    const next = change(p);
+    try { SecureStore.setItem(MAP_KEY, JSON.stringify(next)); } catch { /* not kept */ }
+    return next;
+  });
+  // A scope that no longer exists means every note; a focus that no longer exists (note deleted,
+  // trashed or locked, notebook deleted) shows the overview.
+  const mapScope = mapPrefs.scope && catalog.tree.some((n) => n.id === mapPrefs.scope) ? mapPrefs.scope : null;
+  const mapView = useMemo<MapView>(() => {
+    const f = mapPrefs.focus;
+    if (f?.kind === 'note' && metas.get(f.id) && !metas.get(f.id)!.trashedAt && !metas.get(f.id)!.locked) return f;
+    if (f?.kind === 'notebook' && catalog.tree.some((n) => n.id === f.id)) return f;
+    return { kind: 'overview' };
+  }, [mapPrefs.focus, metas, catalog]);
+  // A new scope keeps a focused note inside it; anything else gives way to the scope's overview.
+  const setMapScope = (scope: string | null) => setMapPrefs((p) => {
+    const f = p.focus;
+    const meta = f?.kind === 'note' ? metas.get(f.id) : undefined;
+    const keep = !!meta && inMapScope(meta.notebooks, scope ? subtreeOf(scope) : null);
+    return { scope, focus: keep ? f : null };
+  });
+  const mapTitle = mapView.kind === 'note' ? titles[mapView.id] ?? 'Note'
+    : mapView.kind === 'notebook' ? catalog.tree.find((n) => n.id === mapView.id)?.name ?? 'Notebook'
+    : mapScope ? catalog.tree.find((n) => n.id === mapScope)?.path.join(' / ') ?? 'Notebook' : 'All notes';
+  const [mapScopeOpen, setMapScopeOpen] = useState(false);
+  const [mapFit, setMapFit] = useState(0);
+  // The view the map was opened from: Back on the map's first view returns there.
+  const listViewRef = useRef<NoteView>({ kind: 'notes' });
+  if (view.kind !== 'map') listViewRef.current = view;
 
   // ---- open notes: tabs, back history, editors, split view ----
   // The editor lies over the list. Leaving it hides it at once; it stays mounted (hidden) until
@@ -966,14 +1024,30 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
           <Text style={styles.title} numberOfLines={1}>
             {viewTitle}
             {view.kind === 'notes' && hiddenCount > 0 ? <Text style={{ color: T.on_surface_variant, fontSize: 15, fontWeight: '400' }}> · {hiddenCount} hidden</Text> : null}
+            {view.kind === 'map' ? <Text style={{ color: T.on_surface_variant, fontSize: 15, fontWeight: '400' }}> · {mapTitle}</Text> : null}
           </Text>
         )}
+        {view.kind === 'map' ? (
+          <>
+            {mapView.kind !== 'overview' ? (
+              <TouchableOpacity onPress={() => setMapPrefs((p) => ({ ...p, focus: null }))} style={styles.iconBtn} accessibilityLabel="Back to the overview">
+                <Icon path={mdiHomeOutline} size={24} />
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity onPress={() => setMapScopeOpen(true)} style={styles.iconBtn} accessibilityLabel="Notebook shown on the map">
+              <Icon path={mdiBookOutline} size={24} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setMapFit((n) => n + 1)} style={styles.iconBtn} accessibilityLabel="Fit to view">
+              <Icon path={mdiFitToScreenOutline} size={24} />
+            </TouchableOpacity>
+          </>
+        ) : null}
         {view.kind === 'trash' && viewItems.length > 0 ? (
           <TouchableOpacity onPress={emptyTrash} style={styles.iconBtn} accessibilityLabel="Empty trash">
             <Icon path={mdiDeleteSweepOutline} size={24} color={T.error} />
           </TouchableOpacity>
         ) : null}
-        {view.kind !== 'tree' && view.kind !== 'reminders' ? (
+        {view.kind !== 'reminders' && view.kind !== 'map' ? (
           <TouchableOpacity onPress={() => setSortOpen(true)} style={styles.iconBtn} accessibilityLabel="Sort">
             <Icon path={mdiSortVariant} size={24} />
           </TouchableOpacity>
@@ -985,7 +1059,7 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
         ) : null}
       </View>
       )}
-      <View style={styles.search}>
+      {view.kind === 'map' ? null : <View style={styles.search}>
         <Icon path={mdiMagnify} size={20} color={T.on_surface_variant} />
         <TextInput
           value={query}
@@ -999,9 +1073,20 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
             <Icon path={mdiClose} size={20} color={T.on_surface_variant} />
           </TouchableOpacity>
         ) : null}
-      </View>
+      </View>}
 
-      {view.kind === 'reminders' ? (
+      {view.kind === 'map' ? (mapInput && (
+        <MapScreen
+          input={mapInput}
+          view={mapView}
+          onView={(v) => setMapPrefs((p) => ({ ...p, focus: v.kind === 'overview' ? null : v }))}
+          scope={mapScope}
+          onOpen={(id) => openFromList(id)}
+          onOpenNotebook={(id) => setView({ kind: 'notebook', id })}
+          onClose={() => setView(listViewRef.current)}
+          fitToken={mapFit}
+        />
+      )) : view.kind === 'reminders' ? (
         <RemindersView
           entries={reminderList}
           query={query}
@@ -1011,28 +1096,6 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
           onOpenNote={(id) => openFromList(id)}
           onChange={(entry, state, text) => { changeReminder(entry, state, text); }}
           onCreate={(text, state) => { createReminder(text, state); }}
-        />
-      ) : view.kind === 'tree' ? (
-        <FlatList
-          data={visibleTree}
-          extraData={themeVersion}
-          keyExtractor={(row) => row.key}
-          renderItem={({ item: row }) => (
-            <TouchableOpacity style={styles.treeRow} onPress={() => openFromList(row.id, query)} onLongPress={() => setActionsFor(row.id)} delayLongPress={350}>
-              <Text style={styles.treePrefix}>{row.prefix}</Text>
-              <Text style={[styles.treeTitle, row.depth === 0 && { fontWeight: 'bold' }, row.cycle && { opacity: 0.6 }]} numberOfLines={1}>
-                {row.title}{row.cycle ? ' ↻' : ''}
-              </Text>
-              <View style={{ flex: 1 }} />
-              {row.hasChildren && !row.cycle && !query.trim() ? (
-                <TouchableOpacity onPress={() => toggleFold(row.key)} style={styles.treeFold} accessibilityLabel={folded.has(row.key) ? 'Expand' : 'Collapse'}>
-                  <Icon path={folded.has(row.key) ? mdiChevronRight : mdiChevronDown} size={22} color={T.on_surface_variant} />
-                </TouchableOpacity>
-              ) : null}
-            </TouchableOpacity>
-          )}
-          ListEmptyComponent={<Text style={styles.empty}>{query ? 'No notes match' : 'No note links yet. Link notes with the note link button; notes that link to others become branches here.'}</Text>}
-          contentContainerStyle={{ paddingBottom: 96 }}
         />
       ) : <FlatList
         data={rows}
@@ -1087,7 +1150,7 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
       />}
 
       {/* Only over the list: Android draws elevated views above the editor overlay. */}
-      {editors.some((e) => !e.closing) ? null : (
+      {editors.some((e) => !e.closing) || view.kind === 'map' ? null : (
         <TouchableOpacity onPress={view.kind === 'reminders' ? () => setCreatingReminder(true) : handleCreateNote} style={styles.fab} accessibilityLabel={view.kind === 'reminders' ? 'New reminder' : 'New note'}>
           <Icon path={mdiPlus} size={28} color={T.on_primary_container} />
         </TouchableOpacity>
@@ -1293,6 +1356,19 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
           onClose={() => setSortOpen(false)}
         />
       ) : null}
+      {mapScopeOpen ? (
+        <Sheet
+          title="Show on the map"
+          rows={[
+            { key: 'all', label: 'All notes', icon: mdiNoteTextOutline, active: !mapScope, onPress: () => setMapScope(null) },
+            // Archived notebooks have nothing to show.
+            ...catalog.tree.filter((n) => !hiddenNotebooks.has(n.id)).map((n) => ({
+              key: n.id, label: n.name, icon: mdiBookOutline, depth: n.depth, active: mapScope === n.id, onPress: () => setMapScope(n.id),
+            })),
+          ]}
+          onClose={() => setMapScopeOpen(false)}
+        />
+      ) : null}
       {selectionSheet ? <Sheet title={`${selected.length} selected`} rows={selectionSheetRows()} onClose={() => setSelectionSheet(false)} /> : null}
       {vaultPrompt ? (
         <VaultPrompt mode={vaultSetup ? 'unlock' : 'create'} onClose={() => setVaultPrompt(null)} onSubmit={async (password) => {
@@ -1321,6 +1397,7 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
 const SORT_KEY = 'noted_note_sort';
 const GROUPING_KEY = 'noted_note_grouping';
 const HIDDEN_NOTEBOOKS_KEY = 'noted_hidden_notebooks';
+const MAP_KEY = 'noted_map';
 const FOLDS_FILE = 'list-folds.json';
 const OPPOSITE: Record<SplitSide, SplitSide> = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%` as const;
@@ -1364,10 +1441,6 @@ const styles = themed(() => StyleSheet.create({
   treeGuide: { alignSelf: 'stretch', width: 16, borderLeftWidth: 1, borderLeftColor: T.outline_variant, marginVertical: -14 },
   branchToggle: { width: 24, alignItems: 'center' },
   noteItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingVertical: 14 },
-  treeRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, minHeight: 40 },
-  treePrefix: { color: T.on_surface_variant, fontFamily: 'monospace', fontSize: 15 },
-  treeTitle: { flexShrink: 1, color: T.on_surface, fontSize: 16 },
-  treeFold: { padding: 8 },
   noteTitle: { flex: 1, color: T.on_surface, fontSize: 16 },
   noteAge: { color: T.on_surface_variant, fontSize: 12 },
   snippet: { color: T.on_surface_variant, fontSize: 13, marginTop: 3, lineHeight: 18 },

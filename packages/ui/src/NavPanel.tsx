@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import type { ReactNode } from 'react';
 import {
   mdiHomeOutline, mdiBookOutline, mdiPound, mdiNoteTextOutline, mdiStarOutline, mdiBellOutline, mdiGraphOutline, mdiTrashCanOutline, mdiWeb,
-  mdiArchiveOutline, mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight, mdiFileTreeOutline, mdiCogOutline, mdiCreationOutline, mdiChevronDown, mdiChevronRight, mdiBookPlusOutline,
+  mdiArchiveOutline, mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight, mdiCogOutline, mdiCreationOutline, mdiChevronDown, mdiChevronRight, mdiBookPlusOutline,
   mdiFolderMoveOutline, mdiArrowUp, mdiCheck, mdiArchiveArrowDownOutline, mdiArchiveArrowUpOutline,
 } from '@mdi/js';
 import { Icon } from './Icon';
@@ -314,7 +314,7 @@ export function NavPanel({ view, onView, counts, notebooks, tags, onCreate, onRe
   };
 
   if (compact) {
-    // Icons only: the main views, then Notebooks / Tags (they open the full column) and Tree.
+    // Icons only: the main views, then Notebooks / Tags (they open the full column).
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', padding: '8px 0', gap: 4 }}>
         {home.map((item) => (
@@ -323,7 +323,6 @@ export function NavPanel({ view, onView, counts, notebooks, tags, onCreate, onRe
         <div style={{ width: 24, height: 1, backgroundColor: 'var(--border)', margin: '4px 0' }} />
         <IconBtn icon={mdiBookOutline} size={20} title="Notebooks" active={view.kind === 'notebook'} onClick={() => { setTab('notebooks'); onExpand?.('notebooks'); }} />
         <IconBtn icon={mdiPound} size={20} title="Tags" active={view.kind === 'tag'} onClick={() => { setTab('tags'); onExpand?.('tags'); }} />
-        <IconBtn icon={mdiFileTreeOutline} size={20} title="Links tree" active={view.kind === 'tree'} onClick={() => onView({ kind: 'tree' })} />
         <div style={{ flex: 1 }} />
         {onSettings && <IconBtn icon={mdiCogOutline} size={20} title="Settings (Ctrl+,)" onClick={onSettings} />}
         <IconBtn icon={mdiChevronDoubleRight} size={20} title="Show names" onClick={() => onExpand?.()} />
@@ -338,7 +337,6 @@ export function NavPanel({ view, onView, counts, notebooks, tags, onCreate, onRe
         <IconBtn icon={mdiHomeOutline} title="Home" active={tab === 'home'} onClick={() => setTab('home')} />
         <IconBtn icon={mdiBookOutline} title="Notebooks" active={tab === 'notebooks'} onClick={() => setTab('notebooks')} />
         <IconBtn icon={mdiPound} title="Tags" active={tab === 'tags'} onClick={() => setTab('tags')} />
-        <IconBtn icon={mdiFileTreeOutline} title="Links tree (notes and the notes they link to)" active={view.kind === 'tree'} onClick={() => onView({ kind: 'tree' })} />
         <div data-spacer="" style={{ flex: 1 }} />
         {tab !== 'home' && <IconBtn icon={mdiPlus} title={tab === 'notebooks' ? 'New notebook' : 'New tag'} onClick={() => { setRenaming(null); setCreating({ parent: null }); }} />}
         {onHide && <IconBtn icon={mdiChevronDoubleLeft} title="Hide navigation" onClick={onHide} />}

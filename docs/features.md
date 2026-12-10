@@ -65,8 +65,10 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
   250 ms hold; guide line; drops selection-only transactions while dragging),
   `FreshColumnsTableView`. Touch: hold in a cell then drag = cell selection.
 - Code blocks (`code-block.ts`): CodeBlockLowlight (node `codeBlock`, attr `language`), bar with
-  language picker ("Auto · X" via `detectCodeLanguage`) and Copy; colours `--code-*`; themes
-  `code-themes.ts`, prefs `codeTheme` / `codeThemeByLanguage`. Tab = 2 spaces. Language list
+  language picker ("Auto · X" via `detectCodeLanguage`) and Copy; colours `--code-*`; the
+  `.hljs-*` rules in `content.css` follow VS Code's One Dark Pro (XML `<` `>` in the punctuation
+  colour, tag names red, attribute names orange, plain `title` = class name, inside a function =
+  function name); themes `code-themes.ts` (theme "One Dark Pro Mix" = VS Code's), prefs `codeTheme` / `codeThemeByLanguage`. Tab = 2 spaces. Language list
   `CODE_LANGUAGES`: a new one also needs its grammar in `code-block.ts` (Mathematica left out: 150 KB);
   detection stays on lowlight's `common` set, the extra languages are picked by hand.
 - Callout (`callout.ts`, variant / icon / color, drawn by CSS; inside a list wraps the outermost
@@ -125,17 +127,19 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
   every note whose notebooks ALL lie in hidden top-level subtrees (`withoutHiddenNotebooks`,
   `note-list.ts`), also from Recent and from search there; notes without a notebook always
   show. Per device (desktop prefs `hiddenNotebooks`, phone SecureStore `noted_hidden_notebooks`);
-  the title shows "Notes · N hidden". Sidebar counts are not reduced.
+  the title shows "Notes · N hidden". Since 2026-12-10 (desktop and phone): the nav / drawer
+  "Notes" count leaves the hidden notes out too, and the menu / sheet does not list archived
+  notebooks (`archivedNotebooks`; "N hidden" counts only the listed ones).
 - Archiving / unarchiving a note (list menu, selection, note properties, phone note menu)
   offers "Only this" / "Archive all N" when notes sit under it in the link tree
   (`linkDescendants`: reachable through links AND deeper than it, depth = shortest distance
   from a note nothing links to, so back links up never take parents along).
 - Shell (`App.tsx`): `NavPanel` (Notes / Favorites / Archive / Trash / Published, notebooks, tags,
-  Links tree, gear), `NoteList` (grouped rows above, search with bold hits, multi-select with
+  gear), `NoteList` (grouped rows above, search with bold hits, multi-select with
   Ctrl / Shift, Delete key), `TabBar` (tabs, history, notebook / tag chips, ⋮ = `NoteProperties`),
   `StatusBar` (online dot from a 5 s `GET /` probe, sync, width, focus mode, zoom, word count,
   dates). Columns resize / hide / collapse to a rail (`Resizer`, widths in prefs).
-  Logic in `note-list.ts`, `link-tree.ts` (tested). Device prefs in localStorage (`prefs.ts`).
+  Logic in `note-list.ts` (tested). The old Links tree view was removed (2026-12-10): the Map view replaces it; a saved `tree` view falls back to Notes. Device prefs in localStorage (`prefs.ts`).
 - **Sub-notebooks** (2026-11-03, mockup variant A): catalog Y.Map `notebookParents` (notebook id ->
   parent id, catalog.ts `listNotebookTree` / `notebookParents` / `setNotebookParent` /
   `ensureChildNotebook` / `ensureNotebookPath` / `removeNotebook`). A separate map, not a field of
@@ -217,7 +221,14 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
     select, Enter = open (notebook: show its notes), Ctrl / middle click = new tab, double-click =
     focus (found with `document.elementFromPoint`: the pointer capture makes the map the event
     target), Esc = clear the selection, then the overview; "+N" unfolds in place (the chip stays
-    put on screen); drag pans, wheel zooms (0.2-4, at the pointer).
+    put on screen); drag pans, wheel zooms (0.2-4, at the pointer; Ctrl+wheel too, and the app's
+    own Ctrl+wheel zoom skips a wheel the page already used), a touchpad pinch zooms the map at the
+    pointer (it takes `PINCH_EVENT`, so the note under the map is not magnified).
+    With the side panel hidden (focus mode), a click on a note shows a card beside it
+    (`popoverStyle`: title, notebook path, 3 lines of the meta excerpt, Open + new tab; a notebook
+    chip: path, count, Show notes); a pan, Esc or a click on empty map puts it away, it hides
+    during a zoom gesture and comes back with the crisp render. With the panel shown there is no
+    card (the panel shows the selection).
     Drawn in SCREEN SPACE (no CSS scale on a layer: WebKitGTK composited the old
     `transform: scale()` layer as a bitmap, so zoomed text was blurry): each node sits at
     cam + x * k and lays its content out with CSS `zoom: k` (real font sizes, crisp); the SVG lines
@@ -227,8 +238,14 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
     the stage div holding the SVG and the nodes gets `transform: translate() scale()` relative to
     the drawn camera (`will-change: transform` only then): no React render, no text layout per
     frame (blurry mid-gesture at most); 150 ms (`GESTURE_END`) after the last event the camera
-    takes `live` exactly (one crisp render, `flushSync`, transform removed in the same task). The
-    steps of one frame still add up. Measured in WebKitGTK 2.54, compositing on, 2560x1600: a
+    takes `live` exactly (one crisp render, `flushSync`, transform removed in the same task).
+    GLIDE (2026-12-10, `map-zoom.ts`): the wheel / pinch sets a target zoom and the drawn zoom eases
+    toward it per frame (time constant 50 ms, time-based, a slow frame advances at most 33 ms,
+    snaps within 0.5 %); the gesture ends once the glide has landed. Before, one wheel click was
+    x1.29 in ONE frame (the owner's "the screen jumps"); measured in WebKitGTK with the harness
+    (`app-v4/perf/webkit-jump.py`): slow clicks max x1.29 -> x1.07 per frame, fast clicks
+    x1.29 -> x1.13-1.15, touchpad unchanged (x1.05 -> x1.04). A drag started during a gesture used
+    the camera from before the gesture (the map jumped back); it now starts from the live camera. Measured in WebKitGTK 2.54, compositing on, 2560x1600: a
     zoom gesture over the overview with "Show all links" went from 18-19 frames over 33 ms
     (p95 126 ms) to 1-2 (p95 19 ms); focus "Sieć systemu" from 23 (p95 80 ms) to 1 (p95 18 ms).
     What is left: the crisp render at a NEW large zoom (k ~2.5+) costs 70-120 ms once at the
@@ -241,7 +258,39 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
     `stroke-opacity` / `fill-opacity`, never `opacity` (an SVG `opacity` makes WebKit paint each
     element into its own offscreen layer; all links on: p95 22-24 -> 18 ms with the nodes hidden). Live: App.tsx rebuilds `mapInput` from `metas` on every note change;
     `mapSummaryOf` decodes only notes the map asks for and caches them by stored state (the open
-    note's newest unsaved edits are not in it); the camera stays where the user left it.
+    note's newest unsaved edits are not in it; notes looked up in a Map rebuilt when the list
+    changes); the camera stays where the user left it. Status of overview / notebook views comes
+    from `vault.base(scope)`: a model of the scope's notes only (a notebook view or a scoped
+    overview never decrypts the rest of the vault; the unscoped overview needs every note's tasks,
+    so its first open decrypts every visible note once per session; 2000 synthetic notes ~260 ms
+    in Node). A note's focus uses its own model.
+  - `map-draw.ts` (shared with the phone, tested in `map-draw.test.ts`): `zoomAt`, `mapPalette`,
+    `mapDotR` / `mapBadgeW`, `mapTreePath` (fan curve / hub card line), `mapLinkPath` (link arc
+    and arrow heads), `mapFocusSet`, `mapNoteCard` (the card's notebook path and excerpt).
+  - PHONE (2026-12-10, `apps/mobile/src/MapScreen.tsx`, native views, no WebView, no new native
+    dependency): drawer row "Map" (after Trash, no count; where "Links tree" was). The list
+    header stays (menu, "Map · <view>", Home when focused, notebook scope sheet "Show on the map"
+    without archived notebooks, Fit, tab count); no search, sort or FAB. Same trees, layout,
+    colours and status badges as the desktop (status always on; no Find, panel lists, tooltips
+    or "Show all links"). Scope and focus kept on the phone (SecureStore `noted_map`). One finger
+    pans, two fingers pinch (zoom 0.1-4 around the fingers, and pan); a tap selects (dims the
+    rest, draws the note's other links) and shows the card at the bottom, or at the top while the
+    node sits in the lower half (title, notebook path, badges, 3 lines of excerpt, Open + Focus;
+    a notebook: path + count, Show notes + Focus); a tap on "+N" unfolds in place (the chip stays
+    put); a double tap on a node = Focus, on empty map = zoom x2 gliding (`easeZoom`). Back: the
+    card, then the previous view (history of 30), then the view the map was opened from. Open
+    shows the note over the map (Back returns to the map). Fit: the whole map, 0.1-1 (a phone is
+    narrow: the overview fits at ~0.26). Drawing: nodes in map units in one `Animated.View`
+    (translate + scale, origin top left) moved at once during a gesture; widths measured in a
+    hidden layer (`l:` / `c:` / `m:`), the map shows once they are in. Lines: ONE `react-native-svg`
+    view the size of the map area plus 25 % per side (it paints into a bitmap of its own size, so
+    a map-sized SVG would be huge), placed in the moving layer with `scale(1 / k)` and drawn again
+    for the camera when a gesture ends (mid-gesture the bitmap is moved and scaled with the nodes).
+    Line widths scale with zoom between 0.6 and 1.5. Hit testing in JS (`mapBoxRect`, at least
+    36 dp tall targets). The first open shows "Preparing the map…" while the notes are summarised
+    (cached per stored state in NotesScreen). Harness (private, real export, DOM shim of
+    react-native): `docs/private/mockups/galaxy/phone-map/` (`node build.cjs`, `PW=... node
+    shoot.cjs` -> overview / pinched / card / focus / unfold PNGs, taps, pinch, glide, Back).
 - Keyboard shortcuts: registry `packages/ui/src/shortcuts.ts` (`SHORTCUT_ACTIONS` with
   defaults, combos like "Ctrl+Shift+[" from e.code, `matchesShortcut(e, id)`,
   `handleEditorShortcut` runs CHANGED formatting shortcuts and swallows their old defaults;

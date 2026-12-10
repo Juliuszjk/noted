@@ -13,8 +13,6 @@ export * from './NoteProperties';
 export * from './CatalogPicker';
 export * from './HistoryPreview';
 export * from './Resizer';
-export * from './link-tree';
-export * from './LinkTree';
 export * from './FindBar';
 export * from './ExportDialog';
 export * from './PublishDialog';

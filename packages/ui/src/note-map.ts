@@ -92,6 +92,8 @@ export interface MapNoteInput {
   hidden?: boolean;
   // Archived (the map counts them per notebook: "Rok 2 · 94 archived").
   archived?: boolean;
+  // Start of the body as plain text (the note's meta; empty for locked notes): the map's card.
+  excerpt?: string;
 }
 
 // thread = ring 1 (linked from or to the centre), satellite = ring 2 (linked from or to a

@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, TextInput, ScrollView, StyleSheet, Pressa
 import type { GestureResponderEvent } from 'react-native';
 import {
   mdiNoteTextOutline, mdiStarOutline, mdiArchiveOutline, mdiTrashCanOutline, mdiHomeOutline, mdiBookOutline, mdiWeb,
-  mdiPound, mdiPlus, mdiCogOutline, mdiFileTreeOutline, mdiBellOutline, mdiCreationOutline, mdiBookPlusOutline,
+  mdiPound, mdiPlus, mdiCogOutline, mdiBellOutline, mdiGraphOutline, mdiCreationOutline, mdiBookPlusOutline,
   mdiFolderMoveOutline, mdiPencilOutline, mdiDeleteOutline, mdiArrowUp, mdiChevronDown, mdiChevronRight,
   mdiArchiveArrowDownOutline, mdiArchiveArrowUpOutline,
 } from '@mdi/js';
@@ -32,7 +32,7 @@ export interface DrawerEntry {
 interface Props {
   view: NoteView;
   // reminders: due now or today.
-  counts: { notes: number; favorites: number; archive: number; trash: number; tree: number; published: number; reminders: number; claude?: number };
+  counts: { notes: number; favorites: number; archive: number; trash: number; published: number; reminders: number; claude?: number };
   notebooks: DrawerEntry[];
   tags: DrawerEntry[];
   onView: (view: NoteView) => void;
@@ -157,7 +157,7 @@ export function Drawer({ view, counts, notebooks, tags, onView, onCreate, onRena
 
   const same = (v: NoteView) => v.kind === view.kind && (!('id' in v) || ('id' in view && view.id === v.id));
   // `fold`: a notebook row's arrow slot (null = no sub-notebooks, an empty slot keeps names aligned).
-  const row = (key: string, icon: string, label: string, count: number, target: NoteView, onLongPress?: (ev: GestureResponderEvent) => void, depth = 0, fold?: { open: boolean } | null) => {
+  const row = (key: string, icon: string, label: string, count: number | null, target: NoteView, onLongPress?: (ev: GestureResponderEvent) => void, depth = 0, fold?: { open: boolean } | null) => {
     const active = same(target);
     const dragged = drag?.id === key;
     const dropTarget = drag?.over === key;
@@ -183,7 +183,7 @@ export function Drawer({ view, counts, notebooks, tags, onView, onCreate, onRena
         ) : null}
         <Icon path={icon} size={22} color={active ? T.primary : T.on_surface} />
         <Text style={[styles.rowLabel, active && { color: T.on_secondary_container }]} numberOfLines={1}>{label}</Text>
-        <Text style={styles.count}>{count}</Text>
+        {count !== null ? <Text style={styles.count}>{count}</Text> : null}
         {dropTarget ? <View pointerEvents="none" style={styles.targetRing} /> : null}
       </TouchableOpacity>
     );
@@ -268,7 +268,8 @@ export function Drawer({ view, counts, notebooks, tags, onView, onCreate, onRena
               {row('reminders', mdiBellOutline, 'Reminders', counts.reminders, { kind: 'reminders' })}
               {row('archive', mdiArchiveOutline, 'Archive', counts.archive, { kind: 'archive' })}
               {row('trash', mdiTrashCanOutline, 'Trash', counts.trash, { kind: 'trash' })}
-              {row('tree', mdiFileTreeOutline, 'Links tree', counts.tree, { kind: 'tree' })}
+              {/* Opens where it was left (no count). */}
+              {row('map', mdiGraphOutline, 'Map', null, { kind: 'map' })}
               {counts.published > 0 && row('published', mdiWeb, 'Published', counts.published, { kind: 'published' })}
             </>
           )}
