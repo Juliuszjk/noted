@@ -351,13 +351,13 @@ function EditorPage({ onSharedPrefs }: { onSharedPrefs: (patch: SharedEditorPref
               <Text style={styles.buttonText}>Remove</Text>
             </TouchableOpacity>
           } />
-          <Select value={themeId} options={CODE_THEMES.filter((t) => t.id !== 'app').map((t) => [t.id, t.label] as [string, string])}
+          <Select value={themeId} options={CODE_THEMES.map((t) => [t.id, t.label] as [string, string])}
             onChange={(id) => set({ codeThemeByLanguage: { ...prefs.codeThemeByLanguage, [lang]: id } })} />
         </View>
       ))}
       <View style={{ marginTop: 12 }}>
         <Select value="" options={[['', 'Colours for one language…'] as [string, string], ...CODE_LANGUAGES.filter(([id]) => !prefs.codeThemeByLanguage[id])]}
-          onChange={(lang) => { if (lang) set({ codeThemeByLanguage: { ...prefs.codeThemeByLanguage, [lang]: 'github-dark' } }); }} />
+          onChange={(lang) => { if (lang) set({ codeThemeByLanguage: { ...prefs.codeThemeByLanguage, [lang]: 'one-dark' } }); }} />
       </View>
       <DownloadFolderRow />
       <Text style={styles.note}>Spell checking on the phone is the keyboard's (Android settings); each note can turn the underlines off in its menu.</Text>

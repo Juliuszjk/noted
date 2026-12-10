@@ -40,5 +40,5 @@ it('keeps the code theme in the editor settings', () => {
   expect(prefs.codeTheme).toBe('dracula');
   expect(prefs.codeThemeByLanguage).toEqual({ python: 'monokai' });
   expect(editorPrefsCssVars(prefs)['--code-bg']).toBe('#282a36');
-  expect(editorPrefsCssVars(parseEditorPrefs(null))['--code-bg']).toBe('');
+  expect(editorPrefsCssVars(parseEditorPrefs(null))['--code-bg']).toBe('var(--bg-surface)');
 });

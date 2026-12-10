@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core';
 import { markPrintCopy } from './heading-fold';
 import { paginate } from './print-pages';
 import { PAPER_MONO, PAPER_SANS, paperFontFaces } from './pdf-fonts';
+import { codeThemeVars } from './code-themes';
 
 // A note on A4 sheets, laid out by the app: the PDF preview shows them and printing (Save PDF,
 // Export > PDF) prints the very same sheets, one per page, so the paper looks like the preview.
@@ -56,7 +57,9 @@ export const ensureSheetStyles = () => {
       --editor-font: var(--font-sans); font-family: var(--font-sans);
       -webkit-text-size-adjust: none; text-size-adjust: none;
       --text-main: #1b1b1f; --text-muted: #5f5f66; --bg-base: #fff; --bg-surface: #f3f3f5; --bg-surface-low: #f7f7f9;
-      --bg-surface-high: #ececef; --bg-surface-highest: #e4e4e8; --border: #cfcfd6; --primary: #6750a4; }
+      --bg-surface-high: #ececef; --bg-surface-highest: #e4e4e8; --border: #cfcfd6; --primary: #6750a4;
+      /* Code on paper: always light colours, whatever code theme the screen uses. */
+      ${Object.entries(codeThemeVars('github-light') ?? {}).map(([k, v]) => `${k}: ${v};`).join(' ')} }
     .pdf-flow .ProseMirror { color: #1b1b1f; outline: none; min-height: 0; font-size: inherit !important; }
     .pdf-flow .ProseMirror code, .pdf-flow .ProseMirror pre { font-family: var(--font-mono); }
     /* Tiptap's own editor styles (it adds them with an editor; the phone's PDF page has none):
@@ -64,7 +67,7 @@ export const ensureSheetStyles = () => {
        no ligatures. */
     .pdf-flow .ProseMirror { position: relative; word-wrap: break-word; white-space: pre-wrap; white-space: break-spaces;
       -webkit-font-variant-ligatures: none; font-variant-ligatures: none; font-feature-settings: "liga" 0; }
-    .pdf-flow .ProseMirror pre { white-space: pre-wrap; }
+    .pdf-flow .ProseMirror pre, .pdf-flow .ProseMirror .code-block pre { white-space: pre-wrap; }
     .pdf-flow img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 0 !important; height: 0 !important; }
     .pdf-flow .note-title { font-size: 1.9em; font-weight: 700; margin: 0 0 16px; }
     .pdf-measure { position: fixed; left: -100000px; top: 0; visibility: hidden; pointer-events: none; }

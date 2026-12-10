@@ -112,25 +112,39 @@
 /* Code blocks (code-block.ts): colours from the code theme (Settings > Editor) or the app's
    palette, a bar with the language and Copy under the code. */
 .ProseMirror .code-block { position: relative; margin: 0.8em 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg, var(--bg-surface)); }
-.ProseMirror .code-block pre { margin: 0; border: none; border-radius: 8px 8px 0 0; background: transparent; color: var(--code-fg, var(--text-main)); }
+.ProseMirror .code-block pre { margin: 0; border: none; border-radius: 8px 8px 0 0; background: transparent; color: var(--code-fg, var(--text-main));
+  /* Long lines scroll sideways instead of wrapping (print and PDF still wrap). Needs the
+     class: Tiptap injects `.ProseMirror pre { white-space: pre-wrap }` after this file. */
+  white-space: pre; }
 .ProseMirror .code-block-bar { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 2px 8px 4px; position: relative; user-select: none; }
-.ProseMirror .code-block-bar button { border: none; background: transparent; color: var(--code-comment, var(--text-muted)); font: 12px var(--font-sans, sans-serif); padding: 3px 8px; border-radius: 6px; cursor: pointer; }
+.ProseMirror .code-block-bar button { border: none; background: transparent; color: var(--code-comment, #7f848e); font: 12px var(--font-sans, sans-serif); padding: 3px 8px; border-radius: 6px; cursor: pointer; }
 .ProseMirror .code-block-bar button:hover { background: var(--bg-surface-high); color: var(--text-main); }
 .ProseMirror .code-block-menu { position: absolute; right: 8px; bottom: calc(100% - 2px); z-index: 50; width: 220px; padding: 6px; border-radius: 8px; border: 1px solid var(--border-focus); background: var(--bg-surface-high); box-shadow: 0 8px 16px rgba(0,0,0,0.4); }
 .ProseMirror .code-block-menu input { width: 100%; box-sizing: border-box; margin-bottom: 4px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main); font: 13px var(--font-sans, sans-serif); outline: none; }
 .ProseMirror .code-block-menu-list { max-height: 240px; overflow-y: auto; }
 .ProseMirror .code-block-menu-list button { display: block; width: 100%; text-align: left; color: var(--text-main); font-size: 13px; }
 .ProseMirror .code-block-menu-list button.active { color: var(--primary); }
-.ProseMirror .hljs-comment, .ProseMirror .hljs-quote { color: var(--code-comment, var(--text-muted)); font-style: italic; }
-.ProseMirror .hljs-keyword, .ProseMirror .hljs-selector-tag, .ProseMirror .hljs-literal, .ProseMirror .hljs-doctag { color: var(--code-keyword, var(--c-purple)); }
-.ProseMirror .hljs-string, .ProseMirror .hljs-regexp, .ProseMirror .hljs-addition, .ProseMirror .hljs-template-tag { color: var(--code-string, var(--c-green)); }
-.ProseMirror .hljs-number, .ProseMirror .hljs-symbol, .ProseMirror .hljs-bullet { color: var(--code-number, var(--c-orange)); }
-.ProseMirror .hljs-title, .ProseMirror .hljs-title.function_, .ProseMirror .hljs-section { color: var(--code-function, var(--c-blue)); }
-.ProseMirror .hljs-type, .ProseMirror .hljs-built_in, .ProseMirror .hljs-title.class_, .ProseMirror .hljs-class .hljs-title { color: var(--code-type, var(--c-teal)); }
-.ProseMirror .hljs-variable, .ProseMirror .hljs-template-variable, .ProseMirror .hljs-params, .ProseMirror .hljs-variable.language_ { color: var(--code-variable, var(--c-red)); }
-.ProseMirror .hljs-attr, .ProseMirror .hljs-attribute, .ProseMirror .hljs-property, .ProseMirror .hljs-selector-class, .ProseMirror .hljs-selector-id { color: var(--code-attr, var(--c-yellow)); }
-.ProseMirror .hljs-meta, .ProseMirror .hljs-meta .hljs-keyword, .ProseMirror .hljs-link { color: var(--code-meta, var(--c-pink)); }
-.ProseMirror .hljs-tag, .ProseMirror .hljs-name { color: var(--code-tag, var(--c-red)); }
+/* highlight.js classes coloured the way VS Code's One Dark Pro paints the matching TextMate
+   scopes (its colours are also the fallbacks, for pages without editor settings: live and
+   published notes): in XML / XAML `<` `>` like punctuation, tag names red, attribute names orange; a
+   plain title is a class or namespace name (yellow), one inside a function a function name.
+   The editor flattens nested spans into one (class="hljs-tag hljs-attr"), so each nested case
+   also needs its compound selector, and the outer rules (params, tag) come first. */
+.ProseMirror .hljs-params, .ProseMirror .hljs-subst { color: var(--code-fg, var(--text-main)); }
+.ProseMirror .hljs-tag, .ProseMirror .hljs-punctuation { color: var(--code-punctuation, var(--code-fg, var(--text-main))); }
+.ProseMirror .hljs-comment, .ProseMirror .hljs-quote { color: var(--code-comment, #7f848e); font-style: italic; }
+.ProseMirror .hljs-keyword, .ProseMirror .hljs-doctag, .ProseMirror .hljs-meta .hljs-keyword, .ProseMirror .hljs-meta.hljs-keyword { color: var(--code-keyword, #c678dd); }
+.ProseMirror .hljs-string, .ProseMirror .hljs-regexp, .ProseMirror .hljs-addition, .ProseMirror .hljs-template-tag { color: var(--code-string, #98c379); }
+.ProseMirror .hljs-number, .ProseMirror .hljs-literal, .ProseMirror .hljs-literal .hljs-keyword, .ProseMirror .hljs-literal.hljs-keyword, .ProseMirror .hljs-symbol, .ProseMirror .hljs-bullet { color: var(--code-number, #d19a66); }
+.ProseMirror .hljs-title, .ProseMirror .hljs-type, .ProseMirror .hljs-variable.language_ { color: var(--code-type, #e5c07b); }
+.ProseMirror .hljs-title.function_, .ProseMirror .hljs-function .hljs-title, .ProseMirror .hljs-function.hljs-title, .ProseMirror .hljs-section { color: var(--code-function, #61afef); }
+.ProseMirror .hljs-built_in, .ProseMirror .hljs-selector-pseudo { color: var(--code-builtin, #56b6c2); }
+.ProseMirror .hljs-variable, .ProseMirror .hljs-template-variable { color: var(--code-variable, #e06c75); }
+.ProseMirror .hljs-attr, .ProseMirror .hljs-property { color: var(--code-property, #e06c75); }
+.ProseMirror .hljs-tag .hljs-attr, .ProseMirror .hljs-tag.hljs-attr, .ProseMirror .hljs-attribute, .ProseMirror .hljs-selector-class, .ProseMirror .hljs-selector-id { color: var(--code-attr, #d19a66); }
+.ProseMirror .hljs-meta, .ProseMirror .hljs-link { color: var(--code-meta, #56b6c2); }
+.ProseMirror .hljs-name, .ProseMirror .hljs-selector-tag { color: var(--code-tag, #e06c75); }
+.ProseMirror .hljs-operator { color: var(--code-operator, #56b6c2); }
 .ProseMirror .hljs-deletion { color: var(--c-red); }
 .ProseMirror .hljs-emphasis { font-style: italic; }
 .ProseMirror .hljs-strong { font-weight: bold; }

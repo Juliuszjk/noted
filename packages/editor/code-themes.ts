@@ -1,6 +1,6 @@
 // Code block colours (Settings > Editor): a theme for all code blocks, and optionally another
 // one per language. Plain data (React Native uses it for the settings screens too). Themes
-// set CSS variables read by content.css; "app" follows the app's own palette.
+// set CSS variables read by content.css.
 
 export interface CodeTheme {
   id: string;
@@ -9,20 +9,25 @@ export interface CodeTheme {
   vars: Record<string, string> | null;
 }
 
-const theme = (id: string, label: string, c: [bg: string, fg: string, keyword: string, string: string, number: string, comment: string, fn: string, type: string, variable: string, attr: string, meta: string, tag: string]): CodeTheme => ({
+// The last four colours are optional: built-ins (print, echo, COUNT) default to the type colour,
+// punctuation and operators to the text colour, properties and object keys to the attribute colour.
+const theme = (id: string, label: string, c: [bg: string, fg: string, keyword: string, string: string, number: string, comment: string, fn: string, type: string, variable: string, attr: string, meta: string, tag: string, builtin?: string, punctuation?: string, operator?: string, property?: string]): CodeTheme => ({
   id,
   label,
   vars: {
     '--code-bg': c[0], '--code-fg': c[1], '--code-keyword': c[2], '--code-string': c[3], '--code-number': c[4], '--code-comment': c[5],
     '--code-function': c[6], '--code-type': c[7], '--code-variable': c[8], '--code-attr': c[9], '--code-meta': c[10], '--code-tag': c[11],
+    '--code-builtin': c[12] ?? c[7], '--code-punctuation': c[13] ?? c[1], '--code-operator': c[14] ?? c[1], '--code-property': c[15] ?? c[9],
   },
 });
 
 export const CODE_THEMES: CodeTheme[] = [
-  { id: 'app', label: 'App colours', vars: null },
+  // The app's own palette (readable on light app themes too).
+  theme('app', 'App colours', ['var(--bg-surface)', 'var(--text-main)', 'var(--c-purple)', 'var(--c-green)', 'var(--c-orange)', 'var(--text-muted)', 'var(--c-blue)', 'var(--c-yellow)', 'var(--c-red)', 'var(--c-orange)', 'var(--c-pink)', 'var(--c-red)', 'var(--c-teal)', 'var(--text-main)', 'var(--c-teal)', 'var(--c-red)']),
   theme('github-dark', 'GitHub Dark', ['#0d1117', '#e6edf3', '#ff7b72', '#a5d6ff', '#79c0ff', '#8b949e', '#d2a8ff', '#ffa657', '#ffa657', '#79c0ff', '#8b949e', '#7ee787']),
   theme('github-light', 'GitHub Light', ['#f6f8fa', '#1f2328', '#cf222e', '#0a3069', '#0550ae', '#6e7781', '#8250df', '#953800', '#953800', '#0550ae', '#6e7781', '#116329']),
-  theme('one-dark', 'One Dark', ['#282c34', '#abb2bf', '#c678dd', '#98c379', '#d19a66', '#5c6370', '#61afef', '#e5c07b', '#e06c75', '#d19a66', '#56b6c2', '#e06c75']),
+  // VS Code's One Dark Pro Mix (the default) on the app's own surface colour: tag names red, `<` `>` in the text colour, attribute names orange.
+  theme('one-dark', 'One Dark Pro Mix', ['var(--bg-surface)', '#abb2bf', '#c678dd', '#98c379', '#d19a66', '#7f848e', '#61afef', '#e5c07b', '#e06c75', '#d19a66', '#56b6c2', '#e06c75', '#56b6c2', '#abb2bf', '#56b6c2', '#e06c75']),
   theme('dracula', 'Dracula', ['#282a36', '#f8f8f2', '#ff79c6', '#f1fa8c', '#bd93f9', '#6272a4', '#50fa7b', '#8be9fd', '#f8f8f2', '#50fa7b', '#ff79c6', '#ff79c6']),
   theme('monokai', 'Monokai', ['#272822', '#f8f8f2', '#f92672', '#e6db74', '#ae81ff', '#75715e', '#a6e22e', '#66d9ef', '#fd971f', '#a6e22e', '#f92672', '#f92672']),
   theme('catppuccin', 'Catppuccin Mocha', ['#1e1e2e', '#cdd6f4', '#cba6f7', '#a6e3a1', '#fab387', '#6c7086', '#89b4fa', '#f9e2af', '#f38ba8', '#f9e2af', '#94e2d5', '#89b4fa']),

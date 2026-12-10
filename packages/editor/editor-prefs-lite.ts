@@ -32,7 +32,7 @@ export const DEFAULT_EDITOR_PREFS: EditorPrefs = {
   ligatures: true,
   spellcheck: true,
   spellLanguages: [],
-  codeTheme: 'app',
+  codeTheme: 'one-dark',
   codeThemeByLanguage: {},
   reminderMorning: DEFAULT_REMINDER_TIMES.morning,
   reminderEvening: DEFAULT_REMINDER_TIMES.evening,
@@ -53,7 +53,7 @@ export const parseEditorPrefs = (text: string | null): EditorPrefs => {
       ligatures: d.ligatures !== false,
       spellcheck: d.spellcheck !== false,
       spellLanguages: Array.isArray(d.spellLanguages) ? d.spellLanguages.filter((l: unknown) => typeof l === 'string').slice(0, 8) : [],
-      codeTheme: isTheme(d.codeTheme) ? d.codeTheme : 'app',
+      codeTheme: isTheme(d.codeTheme) ? d.codeTheme : 'one-dark',
       codeThemeByLanguage: Object.fromEntries(Object.entries(d.codeThemeByLanguage && typeof d.codeThemeByLanguage === 'object' ? d.codeThemeByLanguage : {})
         .filter((e): e is [string, string] => typeof e[0] === 'string' && isTheme(e[1])).slice(0, 40)),
       reminderMorning: clockOr(d.reminderMorning, DEFAULT_EDITOR_PREFS.reminderMorning),

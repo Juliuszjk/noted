@@ -645,7 +645,7 @@ function EditorSection({ host }: { host: SettingsHost }) {
       </Row>
       {Object.entries(p.codeThemeByLanguage).map(([lang, themeId]) => (
         <Row key={lang} title={codeLanguageLabel(lang)} description="Colours for this language only.">
-          <Select value={themeId} width={180} options={CODE_THEMES.filter((t) => t.id !== 'app').map((t) => [t.id, t.label] as [string, string])}
+          <Select value={themeId} width={180} options={CODE_THEMES.map((t) => [t.id, t.label] as [string, string])}
             onChange={(id) => set({ codeThemeByLanguage: { ...p.codeThemeByLanguage, [lang]: id } })} />
           <button type="button" title="Remove" style={btn()} onClick={() => {
             const next = { ...p.codeThemeByLanguage };
@@ -657,7 +657,7 @@ function EditorSection({ host }: { host: SettingsHost }) {
       {CODE_LANGUAGES.some(([id]) => !p.codeThemeByLanguage[id]) && (
         <Row title="Colours for one language" description="Another theme for, say, Python than for everything else.">
           <Select value="" width={200} options={[['', 'Add a language…'] as [string, string], ...CODE_LANGUAGES.filter(([id]) => !p.codeThemeByLanguage[id])]}
-            onChange={(lang) => { if (lang) set({ codeThemeByLanguage: { ...p.codeThemeByLanguage, [lang]: 'github-dark' } }); }} />
+            onChange={(lang) => { if (lang) set({ codeThemeByLanguage: { ...p.codeThemeByLanguage, [lang]: 'one-dark' } }); }} />
         </Row>
       )}
       {host.onChooseDownloadFolder && (
