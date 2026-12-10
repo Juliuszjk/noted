@@ -114,8 +114,9 @@
 .ProseMirror .code-block { position: relative; margin: 0.8em 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg, var(--bg-surface)); }
 .ProseMirror .code-block pre { margin: 0; border: none; border-radius: 8px 8px 0 0; background: transparent; color: var(--code-fg, var(--text-main));
   /* Long lines scroll sideways instead of wrapping (print and PDF still wrap). Needs the
-     class: Tiptap injects `.ProseMirror pre { white-space: pre-wrap }` after this file. */
-  white-space: pre; }
+     class: Tiptap injects `.ProseMirror pre { white-space: pre-wrap }` after this file. Its scroll
+     bar in the theme's colours (browsers and WebView2 paint a white one otherwise). */
+  white-space: pre; scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent; }
 .ProseMirror .code-block-bar { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 2px 8px 4px; position: relative; user-select: none; }
 .ProseMirror .code-block-bar button { border: none; background: transparent; color: var(--code-comment, #7f848e); font: 12px var(--font-sans, sans-serif); padding: 3px 8px; border-radius: 6px; cursor: pointer; }
 .ProseMirror .code-block-bar button:hover { background: var(--bg-surface-high); color: var(--text-main); }
