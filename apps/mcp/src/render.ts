@@ -35,6 +35,15 @@ export const drawingPicture = async (node: JSONContent): Promise<Picture> => {
   return { data: Buffer.from(png).toString('base64'), mimeType: 'image/png' };
 };
 
+// A file of the note (image or attachment), decrypted; a string says why it is not available.
+export const blobBytes = async (key: Uint8Array, blobs: LocalBlobStore, node: JSONContent): Promise<Uint8Array | string> => {
+  const ref = parseBlobRef(String(node.attrs?.blob ?? ''));
+  if (!ref) return 'It has no file.';
+  const sealed = await fetchSealedBlob(key, blobs, ref.id);
+  if (!sealed) return 'The file is not on the server yet (the device that added it has not synced).';
+  return openBlob(sealed, ref.key);
+};
+
 export const imagePicture = async (key: Uint8Array, blobs: LocalBlobStore, node: JSONContent): Promise<Picture | string> => {
   const ref = parseBlobRef(String(node.attrs?.blob ?? ''));
   if (!ref) return 'This image has no file.';

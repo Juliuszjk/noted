@@ -1,3 +1,6 @@
+import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, extname, join } from 'node:path';
 import * as Y from 'yjs';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -20,7 +23,7 @@ import { applyRewrite, findBlock, insertBlocks, plainText, replaceText, setTaskD
 import { jsonToY } from '@noted/sync/json-to-y';
 import { HiddenNoteError, isProtectedName } from './notes';
 import type { Notes, NoteInfo } from './notes';
-import { drawingPicture, imagePicture } from './render';
+import { blobBytes, drawingPicture, imagePicture, mimeOf } from './render';
 import { storeLocalImages } from './local-images';
 
 // The tools Claude gets. Every call first syncs (at most every few seconds), changes are
@@ -33,7 +36,7 @@ const text = (value: string, isError = false): Result => ({ content: [{ type: 't
 
 export const INSTRUCTIONS = `Noted is the user's notes app (end-to-end encrypted; this server is one of their devices).
 Notes are shown as Markdown. Things Markdown cannot hold appear as tokens:
-- ⟦image N⟧, ⟦drawing N⟧, ⟦file N⟧ on a line of their own: an image, a hand drawing (can hold handwriting or code) or an attached file. read_note with images: true shows images and drawings to you.
+- ⟦image N⟧, ⟦drawing N⟧, ⟦file N⟧ on a line of their own: an image, a hand drawing (can hold handwriting or code) or an attached file. read_note with images: true shows images and drawings to you; save_files saves files, images and drawings to /tmp/noted-files, so you can open an attachment (a PDF, a document) with your own tools.
 - ⟦page-break N⟧ on a line of its own: the note's PDF starts a new page there (nothing else shows it).
 - ⟦reminder N: …⟧ inline: a reminder chip (date shown after the colon). ⟦link N: Title⟧ inline: a link to another note.
 To add a picture from a file on this computer, write ![alt](/absolute/path.png) (PNG, JPEG, GIF or WebP; also ~/... or file:///...) in Markdown you write; it is stored like an image added in the app. Web (http) images are never downloaded.
@@ -258,6 +261,63 @@ export const registerTools = (server: McpServer, notes: Notes, key: Uint8Array, 
       }
     }
     return result;
+  }));
+
+  server.registerTool('save_files', {
+    title: 'Save a note\'s files',
+    description: 'Saves attached files, images and drawings (as PNG) of a note to a folder on this computer (default /tmp/noted-files; give folder only when the user wants them kept elsewhere), decrypted; never overwrites (adds " (2)"). items: tokens like ["file 1", "image 2"]; all of them when left out.',
+    inputSchema: { id: z.string(), items: z.array(z.string()).optional(), folder: z.string().optional() },
+  }, (args) => run(async () => {
+    const { doc, meta } = await notes.open(args.id);
+    const view = renderBody(noteBodyJson(doc), () => null);
+    const wanted = args.items?.map((i) => i.replace(/[⟦⟧]/g, '').trim());
+    const all = [...view.nodes].filter(([name]) => /^(file|image|drawing) /.test(name));
+    const chosen = wanted ? all.filter(([name]) => wanted.includes(name)) : all;
+    const missing = wanted?.filter((w) => !all.some(([name]) => name === w)) ?? [];
+    if (missing.length) return text(`Not in this note: ${missing.join(', ')}. It has: ${all.map(([n]) => n).join(', ') || 'nothing to save'}.`, true);
+    if (!chosen.length) return text('This note has no files, images or drawings.', true);
+    const raw = args.folder?.trim() || join(tmpdir(), 'noted-files');
+    const folder = raw === '~' ? homedir() : raw.startsWith('~/') ? join(homedir(), raw.slice(2)) : raw;
+    if (!folder.startsWith('/')) return text('The folder must be an absolute path (or start with ~/).', true);
+    // The shared /tmp default is made private and must be ours: decrypted files must not be
+    // readable by other users, nor written through a folder or link someone else planted.
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    if (!args.folder?.trim()) {
+      const st = lstatSync(folder);
+      if (!st.isDirectory() || st.uid !== process.getuid?.() || (st.mode & 0o077)) return text(`${folder} is not a private folder of this user; give another folder.`, true);
+    }
+    const title = (meta.title || 'Untitled').replace(/[/\\\0]/g, '-').trim().slice(0, 80) || 'Untitled';
+    // 'wx' refuses an existing name (and a planted link), so the next " (n)" is tried.
+    const writeNew = (name: string, bytes: Uint8Array) => {
+      const ext = extname(name);
+      const stem = name.slice(0, name.length - ext.length);
+      for (let i = 1; ; i++) {
+        const path = join(folder, i === 1 ? name : `${stem} (${i})${ext}`);
+        try {
+          writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 });
+          return path;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        }
+      }
+    };
+    const lines: string[] = [];
+    for (const [name, node] of chosen) {
+      let bytes: Uint8Array | string;
+      let fileName: string;
+      if (name.startsWith('drawing')) {
+        bytes = Buffer.from((await drawingPicture(node)).data, 'base64');
+        fileName = `${title} ${name}.png`;
+      } else {
+        bytes = await blobBytes(key, blobs, node);
+        const ext = typeof bytes === 'string' ? '' : (mimeOf(bytes)?.split('/')[1]?.replace('jpeg', 'jpg') ?? 'bin');
+        fileName = name.startsWith('file') ? basename(String(node.attrs?.name ?? '')).replace(/\0/g, '') || `${title} ${name}` : `${title} ${name}.${ext}`;
+      }
+      if (typeof bytes === 'string') { lines.push(`⟦${name}⟧: ${bytes}`); continue; }
+      const path = writeNew(fileName, bytes);
+      lines.push(`⟦${name}⟧ → ${path}`);
+    }
+    return text(lines.join('\n'));
   }));
 
   server.registerTool('list_notebooks_tags', {

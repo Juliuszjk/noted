@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapFocusSet, mapLinkPath, mapNoteCard, mapPalette, mapTreePath, zoomAt } from './map-draw';
+import { mapFocusSet, mapLinkPairs, mapLinkPath, mapMatches, mapNoteCard, mapPalette, mapTreePath, repeatedLabels, rowParentLabel, zoomAt } from './map-draw';
 import type { MapBox } from './map-layout';
 import { makeMapVault } from './map-tree';
 import type { MapTreeNode } from './map-tree';
@@ -63,6 +63,37 @@ describe('map drawing helpers', () => {
     expect(mapNoteCard(vault, d('n1', 'x'))).toEqual({ notebook: 'A / B', excerpt: 'Hello there' });
     expect(mapNoteCard(vault, d('n2', 'Two'))).toEqual({ notebook: 'No notebook', excerpt: '' });
     expect(mapNoteCard(vault, d('n2', 'Body'))).toEqual({ notebook: 'No notebook', excerpt: 'Body' });
+  });
+
+  it('pairs every link the tree does not draw once, both ways marked', () => {
+    const data: Record<string, Partial<MapNode>> = { a: { out: ['b', 'c', 'a'] }, b: { out: ['a'] }, c: { out: [] } };
+    const nd = (id: string) => (data[id] ? { id, ...data[id] } as MapNode : undefined);
+    const boxes = new Map([['a', ['n:a']], ['b', ['n:b', 'n:b~2']], ['c', ['n:c']]]);
+    // a -> c is a tree line.
+    const pairs = mapLinkPairs(boxes, nd, (x, y) => [x, y].sort().join() === 'n:a,n:c');
+    expect(pairs).toEqual([
+      { from: 'n:a', to: 'n:b', both: true },
+      { from: 'n:a', to: 'n:b~2', both: true },
+    ]);
+  });
+
+  it('finds nodes by label, first line and section names, and marks repeated titles', () => {
+    const group = node('g', { kind: 'group', label: 'Server' });
+    const a = node('a', { label: 'Lab1', parent: group });
+    group.parent = node('root', { label: 'Subject' });
+    const b = node('b', { label: 'Łódź notes' });
+    const c = node('c', { label: 'Lab1', parent: node('p', { label: 'Other' }) });
+    const nd = (id: string | null) => (id === 'a' ? { firstLine: 'Install Docker', sections: [{ name: 'Sprawdzenie', open: 1, done: 0, verify: true }] } as MapNode
+      : id ? { firstLine: '', sections: [] } as unknown as MapNode : undefined);
+    const keys = (q: string) => mapMatches([a, b, c, group], q, nd).map((n) => n.key);
+    expect(keys('docker')).toEqual(['a']);
+    expect(keys('sprawdz')).toEqual(['a']);
+    expect(keys('lodz')).toEqual(['b']);
+    expect(keys('server')).toEqual(['g']);
+    expect(keys('')).toEqual([]);
+    expect([...repeatedLabels([a, b, c])]).toEqual(['Lab1']);
+    expect(rowParentLabel(a)).toBe('Subject');
+    expect(rowParentLabel(c)).toBe('Other');
   });
 
   it('mixes tints with the background as hex', () => {

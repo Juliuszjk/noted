@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
-import { buildNoteMeta, decodeNoteMeta, displayTitle, encodeNoteMeta, getNoteCreatedBy, getTitleText, setNoteCreatedBy, setTitle } from './note-meta';
+import { buildNoteMeta, decodeNoteMeta, displayTitle, encodeNoteMeta, getNoteCreatedBy, getNoteSettings, getTitleText, setNoteCreatedBy, setTitle } from './note-meta';
+import { summarizeBody } from './body-summary';
+import { noteBodyJson } from './doc-json';
+import { setNoteBodyJson } from './json-to-y';
 
 // Builds a body like y-prosemirror stores it: paragraph(text) + paragraph(text, noteLink).
 const docWithBody = () => {
@@ -160,5 +163,66 @@ describe('note author', () => {
     other.getMap('settings').set('pinned', true);
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(other));
     expect(getNoteCreatedBy(doc)).toBe('claude');
+  });
+});
+
+describe('task counts in the note meta', () => {
+  const body = {
+    type: 'doc',
+    content: [
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Do zrobienia' }] },
+      { type: 'taskList', content: [
+        { type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }] },
+        { type: 'taskItem', attrs: { checked: true }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'b' }] }] },
+      ] },
+      { type: 'paragraph', content: [{ type: 'text', text: '❌ outside Sprawdzenie does not count' }] },
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Sprawdzenie' }] },
+      { type: 'taskList', content: [
+        { type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'c ❌' }] }] },
+        { type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'd' }] }] },
+      ] },
+    ],
+  };
+  const docWithTasks = () => {
+    const doc = new Y.Doc();
+    setNoteBodyJson(doc, body);
+    return doc;
+  };
+
+  it('counts tasks with the map summary rules', () => {
+    const doc = docWithTasks();
+    const { open, done, verify, fail } = summarizeBody(noteBodyJson(doc));
+    expect(buildNoteMeta(doc).tasks).toEqual({ open: 3, done: 1, verify: 2, fail: 1 });
+    expect(buildNoteMeta(doc).tasks).toEqual({ open, done, verify, fail });
+  });
+
+  it('round-trips the counts and reads meta without them', () => {
+    const meta = buildNoteMeta(docWithTasks());
+    expect(decodeNoteMeta(encodeNoteMeta(meta)).tasks).toEqual({ open: 3, done: 1, verify: 2, fail: 1 });
+    const { tasks: _, ...older } = meta;
+    const decoded = decodeNoteMeta(encodeNoteMeta(older));
+    expect(decoded.tasks).toBeUndefined();
+    expect('tasks' in decoded).toBe(false);
+    expect(decoded.title).toBe(meta.title);
+  });
+
+  it('tolerates bad values', () => {
+    const read = (tasks: unknown) => decodeNoteMeta(JSON.stringify({ v: 1, title: 'A', tasks })).tasks;
+    expect(read('3')).toBeUndefined();
+    expect(read(null)).toBeUndefined();
+    expect(read([1, 2])).toBeUndefined();
+    expect(read({ open: -1, done: 2.5, verify: 'x', fail: 4 })).toEqual({ open: 0, done: 0, verify: 0, fail: 4 });
+    expect(read({})).toEqual({ open: 0, done: 0, verify: 0, fail: 0 });
+  });
+
+  it('keeps no counts for a locked note', () => {
+    const doc = docWithTasks();
+    getNoteSettings(doc).set('locked', 'sealed-body');
+    const meta = buildNoteMeta(doc);
+    expect(meta.locked).toBe(true);
+    expect('tasks' in meta).toBe(false);
+    expect(encodeNoteMeta(meta)).not.toContain('tasks');
+    // Counts stored next to `locked` (written by hand) are dropped when read.
+    expect(decodeNoteMeta(JSON.stringify({ v: 1, title: 'A', locked: true, tasks: { open: 1, done: 0, verify: 0, fail: 0 } })).tasks).toBeUndefined();
   });
 });

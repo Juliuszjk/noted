@@ -251,9 +251,11 @@ it('renders the Map view: overview, status, attention list, links on hover, sele
   const shown: string[] = [];
   const linksAsked: boolean[] = [];
   let allLinks = false;
+  let staleDays = 30;
+  const staleAsked: number[] = [];
   const render = (view: unknown) => root.render(h(NoteMap, {
     input, view, onView: (v: unknown) => views.push(v), onOpen: (id: string, newTab: boolean) => opened.push([id, newTab]), onOpenNotebook: (id: string) => shown.push(id),
-    allLinks, onAllLinks: (on: boolean) => linksAsked.push(on),
+    allLinks, onAllLinks: (on: boolean) => linksAsked.push(on), staleDays, onStaleDays: (d: number) => staleAsked.push(d),
   }));
   const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
   await act(async () => { render({ kind: 'overview' }); });
@@ -268,6 +270,16 @@ it('renders the Map view: overview, status, attention list, links on hover, sele
   expect(el.querySelector('[title^="1 to verify"]')).not.toBeNull();
   expect(el.querySelector('[title^="1 ❌"]')).not.toBeNull();
   expect(text).toContain('40 d');
+  // The "N d" switch above "Needs attention": 30 -> 60, and at 60 days Thread B is not idle.
+  const staleButton = [...el.querySelectorAll('button')].find((b) => b.textContent === '30 d')!;
+  await act(async () => { staleButton.click(); });
+  expect(staleAsked).toEqual([60]);
+  staleDays = 60;
+  await act(async () => { render({ kind: 'overview' }); });
+  expect(el.textContent).toContain('60 d');
+  expect(el.textContent).not.toContain('40 d');
+  staleDays = 30;
+  await act(async () => { render({ kind: 'overview' }); });
   // Hovering a note draws its links the tree does not show (Hub -> Thread B, under Thread A in
   // the tree) as a line with an arrow, once the pointer has rested on it (map-hover.ts).
   const before = el.querySelectorAll('svg path').length;

@@ -3,84 +3,20 @@
 // notebook) and the notes linking to it; ring 2 = their links; the rest of the scope in loose
 // groups. Each note is placed once. Pure: bodies come in as ProseMirror JSON.
 
-type Json = { type?: string; attrs?: Record<string, unknown>; content?: Json[]; text?: string };
+import type { BodySummary, SectionCount, TaskCounts } from '@noted/sync/body-summary';
+import { summarizeBody } from '@noted/sync/body-summary';
 
-// Open tasks under a heading with this name are "to verify"; ❌ only counts there.
-export const VERIFY_SECTION = 'Sprawdzenie';
+// Body summaries (and the task counts kept in the note meta) are made in @noted/sync, so the
+// meta and the map count tasks the same way.
+export { foldText, summarizeBody, VERIFY_SECTION } from '@noted/sync/body-summary';
+export type { BodySummary, SectionCount, TaskCounts } from '@noted/sync/body-summary';
+
 export const STALE_DAYS = 30;
+// The choices of the "N d" switch above "Needs attention".
+export const STALE_CHOICES = [14, 30, 60] as const;
+// The switch goes round: 14 -> 30 -> 60 -> 14.
+export const nextStaleDays = (days: number) => STALE_CHOICES[(STALE_CHOICES.indexOf(days as never) + 1) % STALE_CHOICES.length];
 const DAY = 24 * 60 * 60 * 1000;
-
-export const foldText = (s: string) =>
-  s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ł/g, 'l');
-// "Sprawdzenie", "✅ Sprawdzenie:" and so on.
-const isVerifyHeading = (text: string) =>
-  foldText(text).replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '') === foldText(VERIFY_SECTION);
-
-export interface SectionCount {
-  // The nearest heading above the tasks ('' = before the first heading).
-  name: string;
-  open: number;
-  done: number;
-  // Inside a "Sprawdzenie" section.
-  verify: boolean;
-}
-
-export interface BodySummary {
-  firstLine: string;
-  sections: SectionCount[];
-  open: number;
-  done: number;
-  // Open tasks inside "Sprawdzenie".
-  verify: number;
-  // ❌ inside "Sprawdzenie" (elsewhere it is often just a description of the format).
-  fail: number;
-  // Each linked note once, with the nearest h1 / h2 above its first link ('' = none).
-  linkGroups: { id: string; group: string }[];
-}
-
-const textOf = (node: Json): string => node.text ?? (node.content ?? []).map(textOf).join('');
-
-export const summarizeBody = (body: Json | null | undefined): BodySummary => {
-  const out: BodySummary = { firstLine: '', sections: [], open: 0, done: 0, verify: 0, fail: 0, linkGroups: [] };
-  const headings: { level: number; text: string }[] = [];
-  let group = '';
-  const seen = new Set<string>();
-  const sectionOf = (name: string, verify: boolean) => {
-    let s = out.sections.find((x) => x.name === name && x.verify === verify);
-    if (!s) { s = { name, open: 0, done: 0, verify }; out.sections.push(s); }
-    return s;
-  };
-  const inVerify = () => headings.some((h) => isVerifyHeading(h.text));
-  const walk = (node: Json) => {
-    if (node.type === 'text') {
-      if (inVerify()) out.fail += (node.text ?? '').split('❌').length - 1;
-      return;
-    }
-    if (node.type === 'heading') {
-      const level = Number(node.attrs?.level) || 1;
-      const text = textOf(node).trim();
-      while (headings.length && headings[headings.length - 1].level >= level) headings.pop();
-      headings.push({ level, text });
-      if (level <= 2) group = text;
-    }
-    if (node.type === 'noteLink') {
-      const id = node.attrs?.noteId;
-      if (typeof id === 'string' && id && !seen.has(id)) { seen.add(id); out.linkGroups.push({ id, group }); }
-    }
-    if (node.type === 'taskItem') {
-      const checked = node.attrs?.checked === true || node.attrs?.checked === 'true';
-      const verify = inVerify();
-      const s = sectionOf(headings.length ? headings[headings.length - 1].text : '', verify);
-      if (checked) { s.done++; out.done++; } else { s.open++; out.open++; if (verify) out.verify++; }
-    }
-    if (!out.firstLine && (node.type === 'paragraph' || node.type === 'heading')) {
-      out.firstLine = textOf(node).trim().slice(0, 200);
-    }
-    for (const child of node.content ?? []) walk(child);
-  };
-  if (body) walk(body);
-  return out;
-};
 
 export interface MapNoteInput {
   id: string;
@@ -94,6 +30,9 @@ export interface MapNoteInput {
   archived?: boolean;
   // Start of the body as plain text (the note's meta; empty for locked notes): the map's card.
   excerpt?: string;
+  // Task counts from the note's meta (absent in meta saved by older versions): with them the
+  // body is summarised only when its first line or sections are shown, or the note is a centre.
+  tasks?: TaskCounts;
 }
 
 // thread = ring 1 (linked from or to the centre), satellite = ring 2 (linked from or to a
@@ -154,7 +93,8 @@ export const isLooseGroup = (g: MapGroup) => g.kind === 'further' || g.kind === 
 // The notes a scope holds: every note (null) or the notes in a notebook and its sub-notebooks.
 export const inMapScope = (notebooks: string[], pool: ReadonlySet<string> | null) => !pool || notebooks.some((nb) => pool.has(nb));
 
-// `summaryOf` is only asked for the notes that end up on the map. `scope`: a notebook (with its
+// `summaryOf` is only asked for the notes that end up on the map (with `tasks` in their input:
+// only for a centre's link groups or when a node's first line / sections are read). `scope`: a notebook (with its
 // sub-notebooks, from `subtree`) or null for every note; the centre is always on the map.
 // `notebookPath` gives a notebook's names from the top level (group names of notebook groups,
 // relative to the scope).
@@ -199,12 +139,15 @@ export const buildNoteMap = (
   const groups: MapGroup[] = [];
   const free = (id: string) => visible(id) && !nodes.has(id);
   const add = (note: MapNoteInput, role: MapRole, group: number, parent: string | null) => {
-    const s = summary(note.id);
+    const t = note.tasks ?? summary(note.id);
     const ageDays = Math.max(0, Math.floor((options.now - note.updatedAt) / DAY));
     const node: MapNode = {
       id: note.id, title: note.title, role, group, parent, kids: [], updatedAt: note.updatedAt,
-      firstLine: s.firstLine, sections: s.sections, open: s.open, done: s.done, verify: s.verify,
-      work: s.open - s.verify, fail: s.fail, ageDays, stale: ageDays > staleDays, out: [], inn: [],
+      // Read from the body only when asked (Find, the selected note, a tooltip).
+      get firstLine() { return summary(note.id).firstLine; },
+      get sections() { return summary(note.id).sections; },
+      open: t.open, done: t.done, verify: t.verify,
+      work: t.open - t.verify, fail: t.fail, ageDays, stale: ageDays > staleDays, out: [], inn: [],
     };
     nodes.set(note.id, node);
     if (group >= 0) groups[group].ids.push(note.id);

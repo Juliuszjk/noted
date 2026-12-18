@@ -2,6 +2,9 @@ import * as Y from 'yjs';
 import { formatTitleTemplate } from '@noted/editor/title-template';
 import { isReminderRepeat } from '@noted/editor/reminder-time';
 import type { ReminderRepeat } from '@noted/editor/reminder-time';
+import { summarizeBody } from './body-summary';
+import type { TaskCounts } from './body-summary';
+import { noteBodyJson } from './doc-json';
 
 // Every note is one Y.Doc: the ProseMirror document lives in the XmlFragment 'default'
 // (y-prosemirror's default), the title in the Y.Text 'title'.
@@ -44,6 +47,10 @@ export interface NoteMeta {
   // made through the MCP). Always written (null = the user); absent in meta saved by older
   // versions (refreshStaleNoteMeta rebuilds those).
   createdBy?: string | null;
+  // Task counts of the body (body-summary.ts, the Map view's rules), so the map needs no body to
+  // show a note's status. Absent in locked notes and in meta saved by older versions
+  // (refreshStaleNoteMeta rebuilds those); older versions ignore it.
+  tasks?: TaskCounts;
 }
 
 export interface NoteReminder {
@@ -284,8 +291,26 @@ export function buildNoteMeta(doc: Y.Doc): NoteMeta {
     ...(getNotePublish(doc)?.live ? { live: true } : {}),
     reminders: acc.reminders,
     createdBy: getNoteCreatedBy(doc),
+    ...(locked ? {} : taskCounts(doc)),
   };
 }
+
+// Saving a note must never fail on the counts: without them the map reads the body instead.
+const taskCounts = (doc: Y.Doc): { tasks?: TaskCounts } => {
+  try {
+    const { open, done, verify, fail } = summarizeBody(noteBodyJson(doc));
+    return { tasks: { open, done, verify, fail } };
+  } catch {
+    return {};
+  }
+};
+
+const count = (value: unknown) => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0);
+const parseTaskCounts = (value: unknown): TaskCounts | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const data = value as Record<string, unknown>;
+  return { open: count(data.open), done: count(data.done), verify: count(data.verify), fail: count(data.fail) };
+};
 
 const parseNoteReminder = (r: unknown): NoteReminder | null => {
   if (!r || typeof r !== 'object') return null;
@@ -315,6 +340,8 @@ export function decodeNoteMeta(plain: string | null | undefined): NoteMeta {
     try {
       const data = JSON.parse(plain);
       if (data && data.v === META_VERSION) {
+        // Never for a locked note (its meta must not tell anything about the body).
+        const tasks = data.locked === true ? null : parseTaskCounts(data.tasks);
         return {
           title: typeof data.title === 'string' ? data.title : '',
           excerpt: typeof data.excerpt === 'string' ? data.excerpt : '',
@@ -334,6 +361,7 @@ export function decodeNoteMeta(plain: string | null | undefined): NoteMeta {
           ...(data.live === true ? { live: true } : {}),
           ...(Array.isArray(data.reminders) ? { reminders: data.reminders.map(parseNoteReminder).filter(Boolean) as NoteReminder[] } : {}),
           ...('createdBy' in data ? { createdBy: typeof data.createdBy === 'string' && data.createdBy ? data.createdBy : null } : {}),
+          ...(tasks ? { tasks } : {}),
         };
       }
     } catch {

@@ -100,6 +100,26 @@ describe('buildNoteMap', () => {
     expect(quiet.length).toBe(8);
   });
 
+  it('takes task counts from the meta and reads a body only when its text is needed', () => {
+    const withCounts = notes.map((n) => ({ ...n, tasks: bodies[n.id] ? summarizeBody(bodies[n.id]) : { open: 0, done: 0, verify: 0, fail: 0 } }));
+    const read: string[] = [];
+    const m = buildNoteMap('hub', withCounts, (id) => { read.push(id); return summaryOf(id); }, { now: NOW, ...tree })!;
+    // Only the centre (its links' headings).
+    expect(read).toEqual(['hub']);
+    expect(m.nodes.get('a')).toMatchObject({ open: 4, verify: 2, work: 2, fail: 1 });
+    expect(groupsOf(m)).toEqual(groupsOf(model));
+    expect(m.nodes.get('a')!.sections.map((x) => x.name)).toEqual(['Do zrobienia', 'Sprawdzenie']);
+    expect(read).toEqual(['hub', 'a']);
+    // The meta's counts are used as they are.
+    const stale = withCounts.map((n) => (n.id === 'b' ? { ...n, tasks: { open: 5, done: 0, verify: 0, fail: 0 } } : n));
+    expect(buildNoteMap('hub', stale, summaryOf, { now: NOW, ...tree })!.nodes.get('b')).toMatchObject({ open: 5, work: 5 });
+  });
+
+  it('marks notes stale after the chosen number of days', () => {
+    expect(buildNoteMap('hub', notes, summaryOf, { now: NOW, staleDays: 60, ...tree })!.nodes.get('c')).toMatchObject({ stale: false, ageDays: 40 });
+    expect(buildNoteMap('hub', notes, summaryOf, { now: NOW, staleDays: 14, ...tree })!.nodes.get('c')).toMatchObject({ stale: true });
+  });
+
   it('centres any note: its links and backlinks by notebook when it has no headed links', () => {
     // b's body cannot be read: its meta links count, outside any heading.
     const m = buildNoteMap('b', notes, () => null, { now: NOW, ...tree })!;

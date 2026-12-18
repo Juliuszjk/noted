@@ -20,7 +20,7 @@ import {
   mdiTabPlus, mdiLock, mdiLockOutline, mdiLockOpenVariantOutline, mdiChevronDown, mdiChevronRight, mdiSwapHorizontal, mdiSwapVertical, mdiViewSplitVertical, mdiViewSplitHorizontal, mdiClose,
   mdiCheckboxMarkedCircle, mdiCheckboxBlankCircleOutline,
   mdiDotsVertical, mdiSelectAll, mdiSortVariant, mdiPencilOutline, mdiCalendarOutline, mdiSortAlphabeticalAscending, mdiBookOutline, mdiPound,
-  mdiCheckboxMarkedOutline, mdiCheckboxBlankOutline, mdiHomeOutline, mdiFitToScreenOutline, mdiNoteTextOutline,
+  mdiCheckboxMarkedOutline, mdiCheckboxBlankOutline, mdiHomeOutline, mdiFitToScreenOutline, mdiNoteTextOutline, mdiLinkVariant,
 } from '@mdi/js';
 import { searchSections, searchHighlights, relativeTime, notesInView, withoutHiddenNotebooks } from '@noted/ui/src/note-list';
 import { buildNoteRows, linkDescendants } from '@noted/ui/src/note-groups';
@@ -31,7 +31,7 @@ import type { NoteSort } from '@noted/ui/src/note-list';
 import * as SecureStore from 'expo-secure-store';
 import type { NoteView } from '@noted/ui/src/note-list';
 import { notePlaces } from '@noted/ui/src/note-place';
-import { inMapScope, summarizeBody } from '@noted/ui/src/note-map';
+import { inMapScope, STALE_CHOICES, STALE_DAYS, summarizeBody } from '@noted/ui/src/note-map';
 import type { BodySummary } from '@noted/ui/src/note-map';
 import type { MapVaultInput, MapView } from '@noted/ui/src/map-tree';
 import { MapScreen } from './MapScreen';
@@ -593,18 +593,22 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
     notebooks: catalog.tree.map((n) => ({ id: n.id, name: n.name, parent: n.parent })),
     notes: [...metas.entries()].filter(([, m]) => !m.trashedAt).map(([id, meta]) => ({
       id, title: displayTitle(meta), notebooks: meta.notebooks, links: meta.links, updatedAt: notesById.get(id)?.updated_at ?? 0,
-      hidden: meta.archived || meta.locked, archived: meta.archived, excerpt: meta.excerpt,
+      hidden: meta.archived || meta.locked, archived: meta.archived, excerpt: meta.excerpt, tasks: meta.tasks,
     })),
     summaryOf: mapSummaryOf,
     now: Date.now(),
   }), [view.kind, metas, notesById, catalog, mapSummaryOf]);
-  // Scope and focus, kept on this phone: the map opens where it was left.
-  const [mapPrefs, setMapPrefsState] = useState<{ scope: string | null; focus: MapView | null }>(() => {
+  // Scope and focus (the map opens where it was left), "Show all links" and the "N d" switch,
+  // kept on this phone.
+  const [mapPrefs, setMapPrefsState] = useState<{ scope: string | null; focus: MapView | null; allLinks: boolean; staleDays: number }>(() => {
     try {
       const v = JSON.parse(SecureStore.getItem(MAP_KEY) ?? '{}');
       const focus = v.focus && (v.focus.kind === 'note' || v.focus.kind === 'notebook') && typeof v.focus.id === 'string' ? v.focus as MapView : null;
-      return { scope: typeof v.scope === 'string' ? v.scope : null, focus };
-    } catch { return { scope: null, focus: null }; }
+      return {
+        scope: typeof v.scope === 'string' ? v.scope : null, focus, allLinks: v.allLinks === true,
+        staleDays: (STALE_CHOICES as readonly number[]).includes(v.staleDays) ? v.staleDays : STALE_DAYS,
+      };
+    } catch { return { scope: null, focus: null, allLinks: false, staleDays: STALE_DAYS }; }
   });
   const setMapPrefs = (change: (p: typeof mapPrefs) => typeof mapPrefs) => setMapPrefsState((p) => {
     const next = change(p);
@@ -625,7 +629,7 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
     const f = p.focus;
     const meta = f?.kind === 'note' ? metas.get(f.id) : undefined;
     const keep = !!meta && inMapScope(meta.notebooks, scope ? subtreeOf(scope) : null);
-    return { scope, focus: keep ? f : null };
+    return { ...p, scope, focus: keep ? f : null };
   });
   const mapTitle = mapView.kind === 'note' ? titles[mapView.id] ?? 'Note'
     : mapView.kind === 'notebook' ? catalog.tree.find((n) => n.id === mapView.id)?.name ?? 'Notebook'
@@ -1037,6 +1041,14 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
             <TouchableOpacity onPress={() => setMapScopeOpen(true)} style={styles.iconBtn} accessibilityLabel="Notebook shown on the map">
               <Icon path={mdiBookOutline} size={24} />
             </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setMapPrefs((p) => ({ ...p, allLinks: !p.allLinks }))}
+              style={[styles.iconBtn, mapPrefs.allLinks && { backgroundColor: T.secondary_container }]}
+              accessibilityLabel={mapPrefs.allLinks ? 'Hide the extra links' : 'Show all links'}
+              accessibilityState={{ selected: mapPrefs.allLinks }}
+            >
+              <Icon path={mdiLinkVariant} size={24} color={mapPrefs.allLinks ? T.on_secondary_container : T.on_surface} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={() => setMapFit((n) => n + 1)} style={styles.iconBtn} accessibilityLabel="Fit to view">
               <Icon path={mdiFitToScreenOutline} size={24} />
             </TouchableOpacity>
@@ -1085,6 +1097,9 @@ export function NotesScreen({ masterKey, dbStore, blobStore, onLogout, onLockNow
           onOpenNotebook={(id) => setView({ kind: 'notebook', id })}
           onClose={() => setView(listViewRef.current)}
           fitToken={mapFit}
+          allLinks={mapPrefs.allLinks}
+          staleDays={mapPrefs.staleDays}
+          onStaleDays={(days) => setMapPrefs((p) => ({ ...p, staleDays: days }))}
         />
       )) : view.kind === 'reminders' ? (
         <RemindersView

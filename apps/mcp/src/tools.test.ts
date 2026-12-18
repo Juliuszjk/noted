@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';
 import * as Y from 'yjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -135,6 +138,19 @@ describe('MCP tools', () => {
     const read = await call('read_note', { id: 'n-draw', images: true });
     expect(read.text).toContain('⟦drawing 1⟧');
     expect(read.content.some((c) => c.type === 'image')).toBe(true);
+  });
+
+  it('saves a drawing to a folder without overwriting', async () => {
+    const doc = new Y.Doc();
+    setTitle(doc, 'Szkic');
+    setNoteBodyJson(doc, { type: 'doc', content: [{ type: 'drawing', attrs: { height: 200 }, content: [{ type: 'drawingStroke', attrs: { points: '1:AAAA', color: null, size: 4, tool: 'pen' } }] }] });
+    await put(stores, 'n-draw', doc);
+    const folder = mkdtempSync(join(tmpdir(), 'noted-save-'));
+    expect((await call('save_files', { id: 'n-draw', folder })).text).toContain(join(folder, 'Szkic drawing 1.png'));
+    expect((await call('save_files', { id: 'n-draw', items: ['⟦drawing 1⟧'], folder })).text).toContain('Szkic drawing 1 (2).png');
+    expect(readFileSync(join(folder, 'Szkic drawing 1.png')).subarray(1, 4).toString()).toBe('PNG');
+    expect((await call('save_files', { id: 'n-draw', items: ['file 1'], folder })).isError).toBe(true);
+    expect((await call('save_files', { id: ids.secret, folder })).isError).toBe(true);
   });
 
   it('marks notes it creates and works with sub-notebooks as paths', async () => {

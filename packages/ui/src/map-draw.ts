@@ -4,7 +4,7 @@
 import { mapLevelStyle } from './map-layout';
 import type { MapBox } from './map-layout';
 import { mapTints, mixRgb, parseColor, toHex } from './map-tint';
-import { badgesOf } from './note-map';
+import { badgesOf, foldText } from './note-map';
 import type { MapNode } from './note-map';
 import type { MapTreeNode, MapVault } from './map-tree';
 
@@ -77,6 +77,49 @@ export const mapLinkPath = (A: MapBox, Z: MapBox) => {
 export const mapFocusSet = (n: MapTreeNode, linked: Iterable<string>, boxesOf: (noteId: string) => string[] | undefined) => new Set([
   n.key, ...(n.parent ? [n.parent.key] : []), ...n.kids.map((k) => k.key), ...[...linked].flatMap((id) => boxesOf(id) ?? []),
 ]);
+
+// "Show all links": every link between two notes on the map that the tree does not draw, once
+// per pair of boxes (`both` = the notes link each other). `boxesOfNote`: each note's boxes.
+export const mapLinkPairs = (
+  boxesOfNote: ReadonlyMap<string, string[]>, nd: (id: string) => MapNode | undefined, isTree: (a: string, b: string) => boolean,
+) => {
+  const out: { from: string; to: string; both: boolean }[] = [];
+  const seen = new Set<string>();
+  for (const [id, keys] of boxesOfNote) {
+    const d = nd(id);
+    if (!d) continue;
+    for (const to of d.out) {
+      if (to === id) continue;
+      const both = !!nd(to)?.out.includes(id);
+      for (const a of keys) for (const z of boxesOfNote.get(to) ?? []) {
+        const pair = a < z ? `${a}|${z}` : `${z}|${a}`;
+        if (a === z || isTree(a, z) || seen.has(pair)) continue;
+        seen.add(pair);
+        out.push({ from: a, to: z, both });
+      }
+    }
+  }
+  return out;
+};
+
+// Find: the nodes whose label (a note's also its first line and section names) holds the query,
+// already folded with `foldText`. A note's text is read from its body only here.
+export const mapMatches = (nodes: Iterable<MapTreeNode>, q: string, nd: (id: string | null) => MapNode | undefined) => {
+  if (!q) return [];
+  return [...nodes].filter((n) => {
+    const d = n.kind === 'note' ? nd(n.id) : undefined;
+    return foldText(`${n.label} ${d ? `${d.firstLine} ${d.sections.map((s) => s.name).join(' ')}` : ''}`).includes(q);
+  });
+};
+
+// Titles that repeat on a view (Lab1 in every subject): panel rows show the parent after them.
+export const repeatedLabels = (nodes: Iterable<MapTreeNode>) => {
+  const seen = new Map<string, number>();
+  for (const n of nodes) seen.set(n.label, (seen.get(n.label) ?? 0) + 1);
+  return new Set([...seen].filter(([, c]) => c > 1).map(([k]) => k));
+};
+// The parent shown after a repeated title (a group's own parent for a note under a group).
+export const rowParentLabel = (n: MapTreeNode) => (n.parent?.kind === 'group' ? n.parent.parent?.label : n.parent?.label);
 
 // The card of a selected note: its notebook path and the start of its text.
 export const mapNoteCard = (vault: MapVault, d: MapNode) => {

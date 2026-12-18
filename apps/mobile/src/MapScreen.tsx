@@ -1,15 +1,20 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, BackHandler, PanResponder, PixelRatio, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, BackHandler, FlatList, Keyboard, Modal, PanResponder, PixelRatio, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { GestureResponderEvent, LayoutChangeEvent } from 'react-native';
 import Svg, { G, Path } from 'react-native-svg';
-import { mdiArchiveOutline, mdiBookOutline, mdiCheck, mdiCheckboxBlankOutline, mdiChevronUp, mdiCloseCircleOutline, mdiTarget } from '@mdi/js';
-import { badgesOf } from '@noted/ui/src/note-map';
+import {
+  mdiArchiveOutline, mdiBookOutline, mdiCheck, mdiCheckboxBlankOutline, mdiChevronDown, mdiChevronUp, mdiClose, mdiCloseCircleOutline,
+  mdiFormatListChecks, mdiMagnify, mdiTarget,
+} from '@mdi/js';
+import { attentionLists, badgesOf, foldText, nextStaleDays } from '@noted/ui/src/note-map';
 import type { MapNode } from '@noted/ui/src/note-map';
 import { allNodes, foldLevel, makeMapVault, sameMapView } from '@noted/ui/src/map-tree';
 import type { MapTreeNode, MapVaultInput, MapView } from '@noted/ui/src/map-tree';
 import { layoutMapTrees, mapBoxRect, mapChipH, mapLevelStyle, MAP_GAPS } from '@noted/ui/src/map-layout';
 import type { MapBox } from '@noted/ui/src/map-layout';
-import { mapBadgeW, mapDotR, mapFocusSet, mapLinkPath, mapNoteCard, mapPalette, mapTreePath, zoomAt } from '@noted/ui/src/map-draw';
+import {
+  mapBadgeW, mapDotR, mapFocusSet, mapLinkPairs, mapLinkPath, mapMatches, mapNoteCard, mapPalette, mapTreePath, repeatedLabels, rowParentLabel, zoomAt,
+} from '@noted/ui/src/map-draw';
 import type { MapCam, MapPalette } from '@noted/ui/src/map-draw';
 import { easeZoom } from '@noted/ui/src/map-zoom';
 import { T, Icon, themed, useThemeVersion } from './ui';
@@ -19,7 +24,9 @@ import { T, Icon, themed, useThemeVersion } from './ui';
 // finger pans, two fingers pinch (and pan), a tap selects a node and shows its card at the
 // bottom (Open / Focus, or Show notes for a notebook), a tap on "+N" unfolds the branch, a
 // double tap focuses the node's own map (on empty map: zooms in, gliding). Back: the card, then
-// the previous view, then the map closes. Read-only.
+// the previous view, then the map closes. Read-only. Like the desktop's side panel: Find above
+// the map (dims the rest, the arrow / Enter steps through the hits), "Needs attention" in a
+// sheet (with the "N d" switch; a row selects its note) and "Show all links" (header toggle).
 // Drawing: the nodes sit in map units in one layer that the camera moves and scales (Android
 // draws text and views crisp at any scale). The lines are one SVG the size of the map area plus
 // a margin (react-native-svg paints into a bitmap of the view's size): it moves with the nodes
@@ -52,9 +59,14 @@ export interface MapScreenProps {
   onClose: () => void;
   // Changes when the header's Fit button is tapped.
   fitToken: number;
+  // Every link between notes on the map, drawn faintly (header toggle, kept on this phone).
+  allLinks: boolean;
+  // The "N d" switch in "Needs attention": notes not edited for longer are idle (kept on this phone).
+  staleDays: number;
+  onStaleDays: (days: number) => void;
 }
 
-export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, onClose, fitToken }: MapScreenProps) {
+export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, onClose, fitToken, allLinks, staleDays, onStaleDays }: MapScreenProps) {
   const themeVersion = useThemeVersion();
   // The first open summarises the notes (decrypts them): the text shows first.
   const [ready, setReady] = useState(false);
@@ -67,7 +79,7 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
   // The camera the lines are drawn for (the nodes follow `live`, below).
   const [cam, setCam] = useState<MapCam>({ x: 0, y: 0, k: 1 });
 
-  const vault = useMemo(() => makeMapVault(input), [input]);
+  const vault = useMemo(() => makeMapVault({ ...input, staleDays }), [input, staleDays]);
   // Status and links of the notes on an overview / notebook view, from the scope's notes only (a
   // note's map has its own model).
   const baseScope = view.kind === 'note' ? undefined : view.kind === 'notebook' ? view.id : scope;
@@ -100,6 +112,20 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
   }, [B]);
   const isOpen = (b: MapBox) => expanded.has(b.node.key) && b.node.kids.length > 0 && b.node.level >= foldAt;
   const sel = selected && nodes.has(selected) ? selected : null;
+
+  // ---- Find, "Needs attention", "Show all links" (as in the desktop's side panel) ----
+  const [query, setQuery] = useState('');
+  const [jump, setJump] = useState(-1);
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const q = foldText(query.trim());
+  const matches = useMemo(() => mapMatches(nodes.values(), q, nd), [nodes, q, built.model, base]);
+  const matchKeys = useMemo(() => new Set(matches.map((n) => n.key)), [matches]);
+  // Notes on this view (folded ones included): the attention lists and their totals.
+  const viewNotes = useMemo(() => [...nodes.values()].filter((n) => n.kind === 'note' && nd(n.id)).map((n) => ({ t: n, d: nd(n.id)! })),
+    [nodes, built.model, base]);
+  const lists = useMemo(() => attentionLists(viewNotes, (x) => x.d), [viewNotes]);
+  const allPairs = useMemo(() => (allLinks ? mapLinkPairs(boxesOfNote, nd, (a, b) => B.get(a)?.from === b || B.get(b)?.from === a) : []),
+    [allLinks, B, boxesOfNote, built.model, base]);
 
   // ---- camera: `live` moves the nodes at once (also mid-gesture); `cam` follows when it ends ----
   const live = useRef<MapCam>(cam);
@@ -155,6 +181,39 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
   fitRef.current = fit;
   useEffect(() => { if (fitToken) fitRef.current(); }, [fitToken]);
 
+  // Bring a node into view once the layout has it (it may sit in a branch being unfolded): to the
+  // middle (Find), or only when it is off screen.
+  const [reveal, setReveal] = useState<{ key: string; centre: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    const b = B.get(reveal.key);
+    if (!b) return;
+    setReveal(null);
+    const p = { x: b.side === 0 ? b.x : b.x + b.side * Math.min(b.w, 120) / 2, y: b.y };
+    const c = live.current;
+    const sx = c.x + p.x * c.k, sy = c.y + p.y * c.k;
+    const margin = 60;
+    if (!reveal.centre && sx > margin && sx < size.w - margin && sy > margin && sy < size.h - margin) return;
+    stopGlide();
+    place({ ...c, x: size.w / 2 - p.x * c.k, y: size.h / 2 - p.y * c.k });
+    userMoved.current = true;
+    anchor.current = null;
+  }, [reveal, layout]);
+  // Selects a node, unfolding every fold on the way to it, and brings it into view.
+  const showNode = (key: string, centre: boolean) => {
+    const chain: string[] = [];
+    for (let p = nodes.get(key)?.parent; p; p = p.parent) chain.push(p.key);
+    if (chain.some((k) => !expanded.has(k))) { anchor.current = null; setExpanded((x) => new Set([...x, ...chain])); }
+    setSelected(key);
+    setReveal({ key, centre });
+  };
+  const nextMatch = () => {
+    if (!matches.length) return;
+    const next = (jump + 1) % matches.length;
+    setJump(next);
+    showNode(matches[next].key, true);
+  };
+
   // A new view (or scope) clears the selection and the folds and fits again once measured;
   // edits and syncs rebuild the trees but leave the camera alone.
   const viewKey = `${view.kind}:${view.kind === 'overview' ? '' : view.id}:${scope ?? ''}`;
@@ -164,6 +223,7 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
     anchor.current = null;
     setExpanded(new Set());
     setSelected(null);
+    setJump(-1);
   }, [viewKey]);
   // A view chosen elsewhere (the header's Home, the drawer) joins the history.
   useEffect(() => {
@@ -288,6 +348,8 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (e) => {
+        // A touch on the map puts the keyboard away (Find).
+        Keyboard.dismiss();
         // Touches in the area's own coordinates (the nodes take no touches: the area is the target).
         origin = { x: e.nativeEvent.pageX - e.nativeEvent.locationX, y: e.nativeEvent.pageY - e.nativeEvent.locationY };
         api.current.stopGlide();
@@ -369,6 +431,19 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
       );
     };
     const from = selNode?.kind === 'note' && selData && B.has(selNode.key) ? selNode.key : null;
+    // "Show all links": the rest faintly (the selected note's own links are drawn below, stronger).
+    for (const x of allPairs) {
+      if (x.from === from || x.to === from) continue;
+      const A = B.get(x.from), Z = B.get(x.to);
+      if (!A || !Z) continue;
+      const path = mapLinkPath(A, Z);
+      const opacity = selNode ? 0.1 : 0.2;
+      out.push(
+        <Path key={`l${x.from}>${x.to}`} d={path.line} fill="none" stroke={T.primary} strokeWidth={stroke(1)} strokeOpacity={opacity} />,
+        <Path key={`m${x.from}>${x.to}`} d={path.head} fill={T.primary} fillOpacity={opacity} />,
+      );
+      if (x.both) out.push(<Path key={`n${x.from}>${x.to}`} d={path.tail} fill={T.primary} fillOpacity={opacity} />);
+    }
     if (from && selData) {
       for (const id of selData.out) for (const k of boxesOfNote.get(id) ?? []) if (k !== from && !isTree(from, k)) link(from, k, false);
       for (const id of selData.inn) {
@@ -377,13 +452,13 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
       }
     }
     return out;
-  }, [B, focusSet, selNode, selData, boxesOfNote, palette, cam.k, themeVersion]);
+  }, [B, focusSet, selNode, selData, boxesOfNote, allPairs, palette, cam.k, themeVersion]);
 
   const nodeEls = useMemo(() => drawable.map((b) => {
     const n = b.node;
     const d = dataOf(b);
     const card = b.mode === 'root' && !!n.card;
-    const dim = !!focusSet && !focusSet.has(n.key);
+    const dim = (!!focusSet && !focusSet.has(n.key)) || (!!q && !matchKeys.has(n.key));
     const st = mapLevelStyle(n.level);
     const rootChip = b.mode === 'root' || b.link === 'top';
     const opacity = card ? (dim && !(n.id && linkedIds.has(n.id)) ? 0.5 : 1)
@@ -402,7 +477,7 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
     );
   }),
   // dataOf reads the models the layout was made from.
-  [layout, palette, expanded, foldAt, sel, focusSet, linkedIds, themeVersion]);
+  [layout, palette, expanded, foldAt, sel, focusSet, linkedIds, q, matchKeys, themeVersion]);
 
   // The lines: the map area plus a margin, scaled back to screen size inside the moving layer.
   const margin = { x: PixelRatio.roundToNearestPixel(size.w * LINE_MARGIN), y: PixelRatio.roundToNearestPixel(size.h * LINE_MARGIN) };
@@ -480,8 +555,42 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
     );
   }
 
+  const findBar = (
+    <View style={styles.findRow}>
+      <View style={styles.find}>
+        <Icon path={mdiMagnify} size={20} color={T.on_surface_variant} />
+        <TextInput
+          value={query}
+          onChangeText={(text) => { setQuery(text); setJump(-1); }}
+          placeholder="Find on the map"
+          placeholderTextColor={T.on_surface_variant}
+          returnKeyType="search"
+          submitBehavior="submit"
+          onSubmitEditing={nextMatch}
+          style={styles.findInput}
+        />
+        {q ? <Text style={styles.findCount}>{matches.length === 0 ? 'none' : jump >= 0 ? `${jump + 1} / ${matches.length}` : matches.length}</Text> : null}
+        {matches.length ? (
+          <TouchableOpacity onPress={nextMatch} hitSlop={8} accessibilityLabel="Next match">
+            <Icon path={mdiChevronDown} size={22} color={T.on_surface_variant} />
+          </TouchableOpacity>
+        ) : null}
+        {query ? (
+          <TouchableOpacity onPress={() => { setQuery(''); setJump(-1); }} hitSlop={10} accessibilityLabel="Clear search">
+            <Icon path={mdiClose} size={20} color={T.on_surface_variant} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      <TouchableOpacity style={styles.attentionBtn} onPress={() => { Keyboard.dismiss(); setAttentionOpen(true); }} accessibilityLabel="Needs attention">
+        <Icon path={mdiFormatListChecks} size={20} color={T.on_surface_variant} />
+        <Text style={styles.attentionBtnText}>{lists.attention.length}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <View style={styles.root}>
+      {findBar}
       <View
         style={styles.area}
         onLayout={(e: LayoutChangeEvent) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
@@ -490,7 +599,83 @@ export function MapScreen({ input, view, onView, scope, onOpen, onOpenNotebook, 
         {body}
       </View>
       {card}
+      {attentionOpen ? (
+        <AttentionSheet
+          lists={lists}
+          total={viewNotes.length}
+          repeated={repeatedLabels(viewNotes.map((x) => x.t))}
+          look={palette}
+          staleDays={staleDays}
+          onStaleDays={onStaleDays}
+          onPick={(key) => { setAttentionOpen(false); showNode(key, false); }}
+          onClose={() => setAttentionOpen(false)}
+        />
+      ) : null}
     </View>
+  );
+}
+
+type ViewNote = { t: MapTreeNode; d: MapNode };
+
+// "Needs attention" and "Nothing open" (the desktop panel's lists) in a bottom sheet like Sheet.tsx:
+// the totals, the "N d" switch, rows with their status badges; a tap selects the note on the map.
+function AttentionSheet({ lists, total, repeated, look, staleDays, onStaleDays, onPick, onClose }: {
+  lists: { attention: ViewNote[]; quiet: ViewNote[] }; total: number; repeated: ReadonlySet<string>; look: MapPalette;
+  staleDays: number; onStaleDays: (days: number) => void; onPick: (key: string) => void; onClose: () => void;
+}) {
+  const totals = [...lists.attention, ...lists.quiet].reduce((t, { d }) => ({ work: t.work + d.work, verify: t.verify + d.verify, fail: t.fail + d.fail }), { work: 0, verify: 0, fail: 0 });
+  type Row = { kind: 'head'; key: string; title: string; count: number } | { kind: 'note'; key: string; x: ViewNote; quiet: boolean } | { kind: 'none'; key: string };
+  const rows: Row[] = [
+    ...lists.attention.map((x): Row => ({ kind: 'note', key: `a:${x.t.key}`, x, quiet: false })),
+    ...(lists.attention.length ? [] : [{ kind: 'none', key: 'none' } as Row]),
+    ...(lists.quiet.length ? [{ kind: 'head', key: 'quiet', title: 'Nothing open', count: lists.quiet.length } as Row] : []),
+    ...lists.quiet.map((x): Row => ({ kind: 'note', key: `q:${x.t.key}`, x, quiet: true })),
+  ];
+  return (
+    <Modal transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose} />
+      <View style={styles.sheet}>
+        <View style={styles.handle} />
+        <View style={styles.sheetTitleRow}>
+          <Text style={styles.sheetTitle} numberOfLines={1}>Needs attention</Text>
+          <TouchableOpacity style={styles.staleSwitch} onPress={() => onStaleDays(nextStaleDays(staleDays))}
+            accessibilityLabel={`Notes not edited for over ${staleDays} days are dimmed and show their age. Tap for ${nextStaleDays(staleDays)} days`}>
+            <Text style={styles.staleSwitchText}>{staleDays} d</Text>
+          </TouchableOpacity>
+          <Text style={styles.sheetCount}>{lists.attention.length}</Text>
+        </View>
+        <Text style={styles.sheetTotals}>
+          {plural(total, 'note')} · {totals.work} open · {totals.verify} to verify{totals.fail > 0 ? ` · ${totals.fail} failed` : ''}
+        </Text>
+        <FlatList
+          style={{ maxHeight: 460 }}
+          data={rows}
+          keyExtractor={(r) => r.key}
+          renderItem={({ item: r }) => {
+            if (r.kind === 'none') return <Text style={styles.sheetEmpty}>Nothing open here</Text>;
+            if (r.kind === 'head') {
+              return (
+                <View style={styles.sectionRow}>
+                  <Text style={styles.sectionText} numberOfLines={1}>{r.title}</Text>
+                  <Text style={styles.sectionCount}>{r.count}</Text>
+                </View>
+              );
+            }
+            const { t, d } = r.x;
+            const muted = r.quiet || d.stale;
+            return (
+              <TouchableOpacity style={styles.sheetRow} onPress={() => onPick(t.key)}>
+                <Text style={[styles.sheetRowTitle, muted && { color: T.on_surface_variant }]} numberOfLines={1}>
+                  {d.title || 'Untitled'}
+                  {repeated.has(t.label) && t.parent ? <Text style={styles.sheetRowParent}> · {rowParentLabel(t)}</Text> : null}
+                </Text>
+                <Badges d={d} look={look} />
+              </TouchableOpacity>
+            );
+          }}
+        />
+      </View>
+    </Modal>
   );
 }
 
@@ -596,6 +781,31 @@ function NodeBody({ b, d, look, open, sel = false, onMeasure }: {
 
 const styles = themed(() => StyleSheet.create({
   root: { flex: 1 },
+  // The list screen's search field (NotesScreen `search`), with the attention button beside it.
+  findRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginVertical: 8 },
+  find: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, height: 48, borderRadius: 24, backgroundColor: T.surface_container_high },
+  findInput: { flex: 1, color: T.on_surface, fontSize: 16 },
+  findCount: { fontSize: 12, color: T.on_surface_variant },
+  attentionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 48, paddingHorizontal: 14, borderRadius: 24, backgroundColor: T.surface_container_high },
+  attentionBtnText: { fontSize: 14, fontWeight: '500', color: T.on_surface_variant },
+  // Sheet.tsx's look.
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: { backgroundColor: T.surface_container_high, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingBottom: 28, paddingHorizontal: 8 },
+  handle: { width: 48, height: 5, borderRadius: 3, backgroundColor: T.outline, opacity: 0.6, alignSelf: 'center', marginTop: 10, marginBottom: 6 },
+  sheetTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 10 },
+  sheetTitle: { flex: 1, fontSize: 18, fontWeight: 'bold', color: T.on_surface },
+  sheetCount: { fontSize: 14, color: T.on_surface_variant },
+  staleSwitch: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: T.surface_container_highest },
+  staleSwitchText: { fontSize: 13, fontWeight: '500', color: T.on_surface_variant },
+  sheetTotals: { fontSize: 13, color: T.on_surface_variant, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 8 },
+  sheetEmpty: { fontSize: 14, color: T.on_surface_variant, paddingHorizontal: 16, paddingVertical: 10 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, minHeight: 48, borderRadius: 12 },
+  sheetRowTitle: { flex: 1, fontSize: 16, color: T.on_surface },
+  sheetRowParent: { fontSize: 13, color: T.on_surface_variant },
+  // The list screen's section headers (NotesScreen `sectionRow`).
+  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
+  sectionText: { flex: 1, color: T.primary, fontSize: 12, fontWeight: 'bold', letterSpacing: 0.6, textTransform: 'uppercase' },
+  sectionCount: { color: T.on_surface_variant, fontSize: 12 },
   area: { flex: 1, overflow: 'hidden', backgroundColor: T.background },
   empty: { color: T.on_surface_variant, textAlign: 'center', marginTop: 48, paddingHorizontal: 24 },
   measureLayer: { position: 'absolute', left: 0, top: 0, width: 4000, height: 0, opacity: 0 },

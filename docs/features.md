@@ -186,8 +186,14 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
   is; in the map, focus mode also hides the map's own side panel (`panel={false}`: the map takes
   the whole width, the camera stays). Read-only: it never writes a note.
   - Pure logic, tested (`note-map.test.ts`, `map-view.test.ts`): `note-map.ts` = `summarizeBody`
-    (body JSON -> first line, tasks per nearest heading, open tasks under a "Sprawdzenie" heading
-    = to verify, ❌ counted only there, each link once with the nearest h1 / h2 above it),
+    (in `@noted/sync/body-summary`, re-exported; body JSON -> first line, tasks per nearest heading,
+    open tasks under a "Sprawdzenie" heading = to verify, ❌ counted only there, each link once with
+    the nearest h1 / h2 above it). Task counts come from the note meta `tasks` when present
+    (2026-12-18; `MapNoteInput.tasks`): a node's `firstLine` / `sections` are getters that summarise
+    the body only when read (Find, the selected note, tooltips), and a centre's body is still
+    read for its headed links; meta without `tasks` (older versions, not yet refreshed) falls back
+    to summarising the body as before. `staleDays` (default `STALE_DAYS` 30, `STALE_CHOICES`
+    14 / 30 / 60, `nextStaleDays`) sets when a note is idle (dimmed, "N d" badge);
     `buildNoteMap` (a note map: ring 1 = links + backlinks, headed links by heading, the rest by
     notebook path relative to the scope; ring 2; loose "Further away" / "Not linked"; archived,
     trashed and locked notes left out except the centre), `attentionLists`, `badgesOf`.
@@ -213,7 +219,10 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
     (header "Map · <view>", back / forward over views (30), home = overview, scope Select, Status,
     Fit, Find also in folded nodes (Enter / Shift+Enter, unfolds the chain), totals, the selected
     note with Open / new tab / Focus or the notebook with Show notes / Focus, "Needs attention" /
-    "Nothing open" rows with "· <parent>" for repeated titles), status badges with tooltips,
+    "Nothing open" rows with "· <parent>" for repeated titles; the "Needs attention" header has the
+    "N d" switch (a chip, click = 14 -> 30 -> 60 -> 14, prefs `mapStaleDays`, per device, default
+    30; idle notes are dimmed and show their age, the lists themselves do not change)), status
+    badges with tooltips,
     portalled tooltip, hover or selection = the note's links the tree does not draw (dimming fades
     in 150 ms); "Show all links" toggle (L, prefs `mapAllLinks`, per device, off by default) =
     every link between notes on the map that the tree does not draw, as faint arcs (once per pair,
@@ -261,18 +270,29 @@ changing a feature. Full pre-trim copies: `docs/private/claude-md-full-*.md` (no
     note's newest unsaved edits are not in it; notes looked up in a Map rebuilt when the list
     changes); the camera stays where the user left it. Status of overview / notebook views comes
     from `vault.base(scope)`: a model of the scope's notes only (a notebook view or a scoped
-    overview never decrypts the rest of the vault; the unscoped overview needs every note's tasks,
-    so its first open decrypts every visible note once per session; 2000 synthetic notes ~260 ms
-    in Node). A note's focus uses its own model.
+    overview never decrypts the rest of the vault; with the meta's `tasks` the unscoped overview
+    decrypts only centre / hub-candidate notes; before them (and for notes whose meta has no
+    `tasks` yet) its first open decrypted every visible note once per session, 2000 synthetic notes
+    ~260 ms in Node; Find reads the bodies of the notes it searches). A note's focus uses its own
+    model.
   - `map-draw.ts` (shared with the phone, tested in `map-draw.test.ts`): `zoomAt`, `mapPalette`,
     `mapDotR` / `mapBadgeW`, `mapTreePath` (fan curve / hub card line), `mapLinkPath` (link arc
     and arrow heads), `mapFocusSet`, `mapNoteCard` (the card's notebook path and excerpt).
   - PHONE (2026-12-10, `apps/mobile/src/MapScreen.tsx`, native views, no WebView, no new native
     dependency): drawer row "Map" (after Trash, no count; where "Links tree" was). The list
     header stays (menu, "Map · <view>", Home when focused, notebook scope sheet "Show on the map"
-    without archived notebooks, Fit, tab count); no search, sort or FAB. Same trees, layout,
-    colours and status badges as the desktop (status always on; no Find, panel lists, tooltips
-    or "Show all links"). Scope and focus kept on the phone (SecureStore `noted_map`). One finger
+    without archived notebooks, "Show all links" toggle (secondary-container background when on),
+    Fit, tab count); no sort or FAB. Same trees, layout, colours and status badges as the desktop
+    (status always on; no tooltips). Under the header (2026-12-18, like the desktop panel): "Find
+    on the map" in the list's search field (dims non-matching nodes, "i / N", the arrow or the
+    keyboard's Enter selects the next hit, unfolding its branch and centring it; a touch on the
+    map hides the keyboard) and an attention button (list icon + count) opening a bottom sheet
+    like `Sheet.tsx`: "Needs attention" title with the "N d" switch and count, totals line, rows
+    with badges ("· <parent>" for repeated titles, idle / quiet rows muted), "Nothing open"
+    section; a tap closes it and selects the note (card, unfolded, scrolled into view when off
+    screen). "Show all links" draws the same faint arcs as the desktop (`mapLinkPairs`, shared in
+    `map-draw.ts` with `mapMatches`, `repeatedLabels`, `rowParentLabel`). Scope, focus,
+    `allLinks` and `staleDays` kept on the phone (SecureStore `noted_map`). One finger
     pans, two fingers pinch (zoom 0.1-4 around the fingers, and pan); a tap selects (dims the
     rest, draws the note's other links) and shows the card at the bottom, or at the top while the
     node sits in the lower half (title, notebook path, badges, 3 lines of excerpt, Open + Focus;
@@ -588,6 +608,10 @@ drawer say "This device / phone only".
   `pdfWidth`), rebuilt 500 ms after changes; Save PDF and Export > PDF: save dialog + Rust
   `print_pdf` (WebKitGTK PrintOperation to a file, A4, no dialog; elsewhere it answers
   "unsupported" and the print dialog opens). Live guest page: the same preview, browser print.
+- Known limit (2026-12-18): links are not clickable in the Linux desktop's PDF. WebKitGTK's
+  printing (2.54) never writes link annotations, even for a bare `<a href>` (0 `/URI`), while
+  Chromium (phone, browsers) keeps them. Our HTML is fine; left as is by choice. Note links are
+  never clickable in a PDF (styled title + ↗).
 - Phone: the editor WebView follows the system font size (text zoom scales type and line height,
   not em spacing), so the PDF is made in its own WebView with `textZoom={100}`: `src/PdfPane.tsx`
   (page `editor/pdf.ts`, `pdfHtml.generated.ts`) under the note, open per note (`pdfOpenNotes`);
@@ -678,6 +702,9 @@ drawer say "This device / phone only".
 - `read_note section` (2026-12-01): only the blocks under the first heading containing the text
   (folded), up to the next heading of the same or a higher level; no match = error listing the
   headings. Token numbers stay those of the whole note.
+- `save_files` (2026-12-15): writes a note's attachments (their own name), images (`<title> image N.<ext>`)
+  and drawings (PNG) decrypted to a folder (default `$TMPDIR/noted-files`, i.e. `/tmp/noted-files`); `items` picks tokens; never
+  overwrites (" (2)"); a file not yet on the server is reported, not fatal.
 - `noted-digest` (2026-12-01, `src/digest.ts` -> `dist/noted-digest.mjs`): Claude Code hooks
   `SessionStart` (`start`: task changes in the `Linux` notebook since the snapshot + the
   "current thread" = the note whose `Katalogi:` / `Path:` line holds a prefix of the cwd) and
@@ -769,7 +796,14 @@ Data model:
   `setNoteNotebook(doc, id, on)`).
 - The sealed `content` column holds **note meta JSON** from `buildNoteMeta(doc)` (`{v:1, title,
   excerpt, links, ...flags, notebooks, tags, published, locked}`); every writer stores meta,
-  never HTML (`decodeNoteMeta` still reads old HTML).
+  never HTML (`decodeNoteMeta` still reads old HTML). Optional keys added without a version bump
+  (older versions ignore them, `decodeNoteMeta` reads their absence): `live`, `reminders`,
+  `createdBy`, `tasks` (2026-12-18: `{open, done, verify, fail}` of the body by the Map view's rules,
+  `sync/body-summary.ts` `summarizeBody`, shared with `ui/src/note-map.ts`; never written for a
+  locked note and dropped when read next to `locked: true`; bad numbers read as 0, a non-object
+  as absent). `refreshStaleNoteMeta` (desktop and phone start, MCP after its first sync) rebuilds
+  meta missing one of them locally with the record's own `updated_at` and doc: no upload, the
+  note's age (list order, the map's "N d") is unchanged; other devices fill their own copy.
 - Catalog (`catalog.ts`): hidden note `noted-catalog`, Y.Maps `notebooks`, `notebookParents`, `tags`, `vault`,
   `prefs`. **`isSystemNote(id)` must keep it out of every list.** `ensureCatalogEntry` reuses
   names case/accent-insensitively; create entries one at a time.

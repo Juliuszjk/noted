@@ -122,9 +122,10 @@ const openContent = (masterKey: Uint8Array, content: string | null): string | nu
   }
 };
 
-// Rebuilds the meta of notes whose stored meta has no `reminders` or `createdBy` yet (saved by
-// an older version). Only the local `content` column changes: the doc and the timestamp stay, so
-// nothing is uploaded again (another device indexes its own copy the same way).
+// Rebuilds the meta of notes whose stored meta has no `reminders`, `createdBy` or (unlocked)
+// `tasks` yet (saved by an older version). Only the local `content` column changes: the doc and
+// the timestamp stay, so nothing is uploaded again and the note's age (list order, the map's
+// "N d") stays (another device indexes its own copy the same way).
 // Returns how many notes were updated.
 export const refreshStaleNoteMeta = async (masterKey: Uint8Array, store: LocalNoteStore): Promise<number> => {
   let updated = 0;
@@ -133,7 +134,7 @@ export const refreshStaleNoteMeta = async (masterKey: Uint8Array, store: LocalNo
     try {
       const plain = openContent(masterKey, record.content);
       const meta = decodeNoteMeta(plain);
-      if ((meta.reminders && meta.createdBy !== undefined) || meta.deleted) continue;
+      if ((meta.reminders && meta.createdBy !== undefined && (meta.tasks || meta.locked)) || meta.deleted) continue;
       const fresh = buildNoteMeta(docFromSealed(masterKey, record.yjs_state));
       await store.save(record.id, seal(masterKey, new TextEncoder().encode(encodeNoteMeta(fresh))), record.yjs_state, record.updated_at);
       updated++;

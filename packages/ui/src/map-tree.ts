@@ -49,6 +49,8 @@ export interface MapVaultInput {
   notes: MapNoteInput[];
   summaryOf: (id: string) => BodySummary | null;
   now: number;
+  // Notes not edited for longer are idle ("N d" badge, dimmed); default STALE_DAYS.
+  staleDays?: number;
 }
 
 const num = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
@@ -179,7 +181,7 @@ export const makeMapVault = (v: MapVaultInput) => {
   const notesIn = (nb: string) => { const s = subtree(nb); return live.filter((n) => inSet(n, s)); };
   const archivedIn = (nb: string) => { const s = subtree(nb); return v.notes.filter((n) => n.archived && inSet(n, s)).length; };
   const build = (centre: string, scope: string | null) =>
-    buildNoteMap(centre, v.notes, v.summaryOf, { now: v.now, scope, subtree, notebookPath });
+    buildNoteMap(centre, v.notes, v.summaryOf, { now: v.now, scope, subtree, notebookPath, staleDays: v.staleDays });
 
   // Notes of one notebook as link trees (each note once, the note titled like the notebook first).
   const forest = (direct: MapNoteInput[], first: MapNoteInput | undefined, level: number) => {

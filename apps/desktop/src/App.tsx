@@ -1267,7 +1267,7 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
     notebooks: notebookTree.map((n) => ({ id: n.id, name: n.name, parent: n.parent })),
     notes: metas.filter((m) => !m.meta.trashedAt).map(({ note, meta }) => ({
       id: note.id, title: displayTitle(meta), notebooks: meta.notebooks, links: meta.links, updatedAt: note.updated_at,
-      hidden: meta.archived || meta.locked, archived: meta.archived, excerpt: meta.excerpt,
+      hidden: meta.archived || meta.locked, archived: meta.archived, excerpt: meta.excerpt, tasks: meta.tasks,
     })),
     summaryOf: mapSummaryOf,
     now: Date.now(),
@@ -1915,6 +1915,8 @@ function NotesApp({ masterKey, onLogout, restoreText }: { masterKey: Uint8Array;
                 onScope={setMapScope}
                 allLinks={prefs.mapAllLinks}
                 onAllLinks={(on) => setPref('mapAllLinks', on)}
+                staleDays={prefs.mapStaleDays}
+                onStaleDays={(days) => setPref('mapStaleDays', days)}
                 panel={!prefs.focusMode}
               />}
             </div>

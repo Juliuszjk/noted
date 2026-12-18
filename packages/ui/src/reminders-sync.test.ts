@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
 import { Editor } from '@tiptap/core';
 import { createSchemaExtensions, reminderAttrs } from '@noted/editor';
-import { seal } from '@noted/crypto';
+import { seal, unseal } from '@noted/crypto';
 import {
   buildNoteMeta, decodeNoteMeta, encodeNoteMeta, deleteOwnReminder, listOwnReminders, refreshStaleNoteMeta, setOwnReminder, updateReminderInDoc, sealDoc,
 } from '@noted/sync';
@@ -87,6 +87,30 @@ describe('refreshStaleNoteMeta', () => {
     expect(await refreshStaleNoteMeta(key, store)).toBe(1);
     expect(rows.get('n1')!.updated_at).toBe(42);
     expect(rows.get('n1')!.yjs_state).toBe(yjs);
+    expect(await refreshStaleNoteMeta(key, store)).toBe(0);
+  });
+
+  it('adds the task counts to older meta, keeping the time, but never to a locked note', async () => {
+    const key = new Uint8Array(32).fill(7);
+    const record = (id: string, ydoc: Y.Doc, updated_at: number) => {
+      const { tasks: _, ...older } = buildNoteMeta(ydoc);
+      return { id, content: seal(key, new TextEncoder().encode(encodeNoteMeta(older))), yjs_state: sealDoc(key, ydoc), updated_at } as NoteRecord;
+    };
+    const open = new Y.Doc();
+    editorWith(open, '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Old task</p></li></ul>');
+    const locked = new Y.Doc();
+    locked.getMap('settings').set('locked', 'sealed-body');
+    const rows = new Map<string, NoteRecord>([['a', record('a', open, 1000)], ['b', record('b', locked, 2000)]]);
+    const store: LocalNoteStore = {
+      getAll: async () => [...rows.values()],
+      save: async (id, content, yjs_state, updated_at) => { rows.set(id, { ...rows.get(id)!, content, yjs_state, updated_at }); },
+      updateTimestamp: async () => {},
+    };
+    expect(await refreshStaleNoteMeta(key, store)).toBe(1);
+    const meta = decodeNoteMeta(new TextDecoder().decode(unseal(key, rows.get('a')!.content)));
+    expect(meta.tasks).toEqual({ open: 1, done: 0, verify: 0, fail: 0 });
+    expect(rows.get('a')!.updated_at).toBe(1000);
+    expect(rows.get('b')!.updated_at).toBe(2000);
     expect(await refreshStaleNoteMeta(key, store)).toBe(0);
   });
 });

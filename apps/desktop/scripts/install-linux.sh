@@ -25,12 +25,12 @@ Version=1.0
 Type=Application
 Name=Noted
 GenericName=Notes
-Comment=Encrypted notes
+Comment=Local-first notes
 Exec=$bin/noted
 Icon=noted
 Terminal=false
 Categories=Office;Utility;TextEditor;
-Keywords=notes;notatki;markdown;encrypted;
+Keywords=notes;notatki;markdown;
 StartupNotify=true
 StartupWMClass=noted
 DESKTOP

@@ -1,5 +1,6 @@
 // Layout preferences of this device (not synced): kept in localStorage, which may be empty or
 // unavailable, so every read falls back to the defaults.
+import { STALE_CHOICES, STALE_DAYS } from '@noted/ui';
 import type { NoteSort, NoteView, NoteGrouping } from '@noted/ui';
 
 export interface Prefs {
@@ -43,6 +44,8 @@ export interface Prefs {
   mapScope: string | null;
   // The Map view draws every link between its notes, not only the hovered note's.
   mapAllLinks: boolean;
+  // The Map view's "N d" switch: notes not edited for longer are idle (14, 30 or 60).
+  mapStaleDays: number;
 }
 
 const KEY = 'noted_ui_prefs';
@@ -52,7 +55,7 @@ export const PROPS_MAX_WIDTH = 560;
 export const PDF_MIN_WIDTH = 280;
 export const PDF_MAX_WIDTH = 1400;
 
-const DEFAULTS: Prefs = { view: { kind: 'notes' }, sort: 'edited', grouping: 'notebook', listFolds: [], navOpen: [], hiddenNotebooks: [], propsOpen: false, navHidden: false, navCompact: false, listHidden: false, navWidth: 236, listWidth: 290, propsWidth: 300, pdfWidth: 560, fullWidth: false, focusMode: false, zoom: 1, toolbar: 'top', tableMenu: 'floating', drawingMenu: 'floating', tabs: [], activeTab: null, mapFocus: null, mapScope: null, mapAllLinks: false };
+const DEFAULTS: Prefs = { view: { kind: 'notes' }, sort: 'edited', grouping: 'notebook', listFolds: [], navOpen: [], hiddenNotebooks: [], propsOpen: false, navHidden: false, navCompact: false, listHidden: false, navWidth: 236, listWidth: 290, propsWidth: 300, pdfWidth: 560, fullWidth: false, focusMode: false, zoom: 1, toolbar: 'top', tableMenu: 'floating', drawingMenu: 'floating', tabs: [], activeTab: null, mapFocus: null, mapScope: null, mapAllLinks: false, mapStaleDays: STALE_DAYS };
 
 export const loadPrefs = (): Prefs => {
   try {
@@ -87,6 +90,7 @@ export const loadPrefs = (): Prefs => {
         ? { kind: data.mapFocus.kind, id: data.mapFocus.id } : null,
       mapScope: typeof data.mapScope === 'string' ? data.mapScope : null,
       mapAllLinks: data.mapAllLinks === true,
+      mapStaleDays: (STALE_CHOICES as readonly number[]).includes(data.mapStaleDays) ? data.mapStaleDays : STALE_DAYS,
     };
   } catch {
     return { ...DEFAULTS };

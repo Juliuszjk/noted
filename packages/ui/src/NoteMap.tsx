@@ -8,13 +8,15 @@ import {
 import { Icon } from './Icon';
 import { IconBtn, popoverStyle } from './menu-parts';
 import { Select } from './Select';
-import { attentionLists, badgesOf, foldText, VERIFY_SECTION } from './note-map';
+import { attentionLists, badgesOf, foldText, nextStaleDays, STALE_DAYS, VERIFY_SECTION } from './note-map';
 import type { MapBadge, MapNode } from './note-map';
 import { allNodes, foldLevel, makeMapVault, sameMapView } from './map-tree';
 import type { MapTreeNode, MapVaultInput, MapView } from './map-tree';
 import { layoutMapTrees, mapChipH, MAP_GAPS, mapLevelStyle } from './map-layout';
 import type { MapBox } from './map-layout';
-import { mapBadgeW, mapDotR, mapFocusSet, mapLinkPath, mapNoteCard, mapPalette, mapTreePath, zoomAt } from './map-draw';
+import {
+  mapBadgeW, mapDotR, mapFocusSet, mapLinkPairs, mapLinkPath, mapMatches, mapNoteCard, mapPalette, mapTreePath, repeatedLabels, rowParentLabel, zoomAt,
+} from './map-draw';
 import { createHoverDelay } from './map-hover';
 import { easeZoom } from './map-zoom';
 import { PINCH_EVENT } from '@noted/editor/image-viewer';
@@ -68,6 +70,9 @@ export interface NoteMapProps {
   // Every link between notes on the map, drawn faintly (per device).
   allLinks: boolean;
   onAllLinks: (on: boolean) => void;
+  // The "N d" switch above "Needs attention": notes not edited for longer are idle (per device).
+  staleDays?: number;
+  onStaleDays?: (days: number) => void;
   // false = the side panel is hidden (the app's focus mode): the map takes the whole width.
   panel?: boolean;
 }
@@ -81,6 +86,11 @@ const sectionTitle: CSSProperties = {
   color: 'var(--primary)', textTransform: 'uppercase', borderBottom: '1px solid var(--border)', userSelect: 'none',
 };
 const ellipsis: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+// The "N d" switch in the "Needs attention" header: a small chip in the header's own text.
+const staleSwitch: CSSProperties = {
+  border: 'none', borderRadius: 6, padding: '1px 6px', margin: '-1px 2px', background: 'var(--bg-surface-high)', color: 'var(--text-muted)',
+  font: 'inherit', fontWeight: 500, letterSpacing: 'inherit', textTransform: 'none', cursor: 'pointer', boxShadow: 'none',
+};
 // AppDialog's primary button, a size smaller.
 const primaryButton: CSSProperties = {
   padding: '5px 16px', borderRadius: 999, border: '1px solid transparent', backgroundColor: 'var(--primary)', color: 'var(--primary-fg)',
@@ -114,7 +124,9 @@ const measureWidths = (el: HTMLElement, widths: ReadonlyMap<string, number>) => 
   return changed ? next : null;
 };
 
-export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = null, scopes, onScope, allLinks, onAllLinks, panel = true }: NoteMapProps) {
+export function NoteMap({
+  input, view, onView, onOpen, onOpenNotebook, scope = null, scopes, onScope, allLinks, onAllLinks, staleDays = STALE_DAYS, onStaleDays, panel = true,
+}: NoteMapProps) {
   const [status, setStatus] = useState(true);
   const [history, setHistory] = useState<{ views: MapView[]; at: number }>(() => ({ views: [view], at: 0 }));
   // `hover` (delayed, see map-hover.ts) dims the map and draws the links; `under` (immediate) is
@@ -153,7 +165,7 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
   const [reveal, setReveal] = useState<{ key: string; centre: boolean } | null>(null);
 
   // Rebuilt when the notes change (live updates); bodies are summarised only when needed.
-  const vault = useMemo(() => makeMapVault(input), [input]);
+  const vault = useMemo(() => makeMapVault({ ...input, staleDays }), [input, staleDays]);
   // Status and links of the notes on an overview / notebook view (a note's map has its own model):
   // only the scope's notes, so a scoped view never summarises the rest of the vault.
   const baseScope = view.kind === 'note' ? undefined : view.kind === 'notebook' ? view.id : scope;
@@ -192,45 +204,16 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
   const isTree = (a: string, b: string) => B.get(a)?.from === b || B.get(b)?.from === a;
   // "Show all links": every link between two notes on the map that the tree does not draw,
   // once per pair (`both` = they link each other).
-  const allPairs = useMemo(() => {
-    if (!allLinks) return [];
-    const out: { from: string; to: string; both: boolean }[] = [];
-    const seen = new Set<string>();
-    for (const [id, keys] of boxesOfNote) {
-      const d = nd(id);
-      if (!d) continue;
-      for (const to of d.out) {
-        if (to === id) continue;
-        const both = !!nd(to)?.out.includes(id);
-        for (const a of keys) for (const z of boxesOfNote.get(to) ?? []) {
-          const pair = a < z ? `${a}|${z}` : `${z}|${a}`;
-          if (a === z || isTree(a, z) || seen.has(pair)) continue;
-          seen.add(pair);
-          out.push({ from: a, to: z, both });
-        }
-      }
-    }
-    return out;
-  }, [allLinks, B, boxesOfNote, built.model, base]);
+  const allPairs = useMemo(() => (allLinks ? mapLinkPairs(boxesOfNote, nd, isTree) : []), [allLinks, B, boxesOfNote, built.model, base]);
 
   // Notes on this view (folded ones included): panel lists, totals, Find.
   const viewNotes = useMemo(() => [...nodes.values()].filter((n) => n.kind === 'note' && nd(n.id)).map((n) => ({ t: n, d: nd(n.id)! })),
     [nodes, built.model, base]);
   const lists = useMemo(() => attentionLists(viewNotes, (x) => x.d), [viewNotes]);
   // Titles that repeat on this view (Lab1 in every subject): rows show the parent after them.
-  const repeated = useMemo(() => {
-    const seen = new Map<string, number>();
-    for (const { t } of viewNotes) seen.set(t.label, (seen.get(t.label) ?? 0) + 1);
-    return new Set([...seen].filter(([, c]) => c > 1).map(([k]) => k));
-  }, [viewNotes]);
+  const repeated = useMemo(() => repeatedLabels(viewNotes.map((x) => x.t)), [viewNotes]);
   const q = foldText(query.trim());
-  const matches = useMemo(() => {
-    if (!q) return [];
-    return [...nodes.values()].filter((n) => {
-      const d = n.kind === 'note' ? nd(n.id) : undefined;
-      return foldText(`${n.label} ${d ? `${d.firstLine} ${d.sections.map((s) => s.name).join(' ')}` : ''}`).includes(q);
-    });
-  }, [nodes, q, built.model, base]);
+  const matches = useMemo(() => mapMatches(nodes.values(), q, nd), [nodes, q, built.model, base]);
   const matchKeys = useMemo(() => new Set(matches.map((n) => n.key)), [matches]);
   const sel = selected && nodes.has(selected) ? selected : null;
   const focusKey = hover ?? sel ?? (jump >= 0 ? matches[jump]?.key ?? null : null);
@@ -722,7 +705,7 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
     >
       <span style={{ ...ellipsis, flex: 1, minWidth: 0 }}>
         {d.title || 'Untitled'}
-        {repeated.has(t.label) && t.parent && <span style={{ color: 'var(--text-muted)', fontSize: 12 }}> · {t.parent.kind === 'group' ? t.parent.parent?.label : t.parent.label}</span>}
+        {repeated.has(t.label) && t.parent && <span style={{ color: 'var(--text-muted)', fontSize: 12 }}> · {rowParentLabel(t)}</span>}
       </span>
       <Badges n={d} status />
     </div>
@@ -807,6 +790,14 @@ export function NoteMap({ input, view, onView, onOpen, onOpenNotebook, scope = n
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <div style={sectionTitle}>
             <span style={{ ...ellipsis, flex: 1 }}>Needs attention</span>
+            {onStaleDays && (
+              <button
+                type="button"
+                title={`Notes not edited for over ${staleDays} days are dimmed and show their age. Click for ${nextStaleDays(staleDays)} days`}
+                onClick={() => onStaleDays(nextStaleDays(staleDays))}
+                style={staleSwitch}
+              >{staleDays} d</button>
+            )}
             <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>{lists.attention.length}</span>
           </div>
           {lists.attention.length === 0 && <div style={{ padding: '8px 12px', fontSize: 13, color: 'var(--text-muted)' }}>Nothing open here</div>}
