@@ -2,7 +2,7 @@
   "expo": {
     "name": "Noted",
     "slug": "noted",
-    "version": "0.1.19",
+    "version": "0.1.20",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -17,7 +17,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "io.github.juliuszjk.noted",
-      "versionCode": 1019,
+      "versionCode": 1020,
       "allowBackup": false,
       "permissions": [
         "USE_EXACT_ALARM",
